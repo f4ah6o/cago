@@ -65,6 +65,7 @@ int main(void) {
   return 0;
 }
 C
+grep -E "^#define SQLITE_VERSION(_NUMBER)? " target/amalgamation/*/sqlite3.h
 "$cli" fmt
 "$cli" run --locked | tee "$work/result"
 grep 'png=1.6.54 zlib=1.3.1 sqlite=3.55.0 result=42' "$work/result"
@@ -87,13 +88,15 @@ rm include/c_only.h
 cat > src/extra.cpp <<'CPP'
 #include <sqlite3.h>
 
-extern "C" int sqlite_version() { return sqlite3_libversion_number(); }
+extern "C" int cago_sqlite_runtime() { return sqlite3_libversion_number(); }
 CPP
-sed -i '/^int main(void)/i int sqlite_version(void);' src/main.c
-sed -i '/^int main(void)/a if (sqlite_version() != SQLITE_VERSION_NUMBER) return 6;' src/main.c
+sed -i '/^int main(void)/i int cago_sqlite_runtime(void);' src/main.c
+sed -i '/^int main(void)/a printf("runtime=%d header=%d\\n", cago_sqlite_runtime(), SQLITE_VERSION_NUMBER); if (cago_sqlite_runtime() != SQLITE_VERSION_NUMBER) return 6;' src/main.c
+grep -E "^#define SQLITE_VERSION(_NUMBER)? " target/amalgamation/*/sqlite3.h
 "$cli" fmt
 "$cli" run --locked
 echo 'int unused(void) { int x; return 1; }' > src/invalid.c
+grep -E "^#define SQLITE_VERSION(_NUMBER)? " target/amalgamation/*/sqlite3.h
 "$cli" fmt
 if "$cli" lint --locked; then exit 1; fi
 rm src/invalid.c

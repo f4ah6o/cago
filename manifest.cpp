@@ -203,7 +203,7 @@ struct Resolver {
       checkout(url, rev, dest);
     }
     packages.emplace(name, fs::canonical(dest));
-    rows << "system " << dest.string() << "\n";
+    rows << "pinned " << dest.string() << "\n";
     string sources;
     if (name == "libpng") {
       Path config = Path("target") / ("png-config-" + rev);
@@ -212,7 +212,7 @@ struct Resolver {
       auto header = config / "pnglibconf.h";
       auto data = read_file(dest / "scripts/pnglibconf.h.prebuilt");
       if (!fs::exists(header) || read_file(header) != data) write_file(header, data);
-      rows << "system " << config.string() << "\n";
+      rows << "pinned " << config.string() << "\n";
       sources = "png pngerror pngget pngmem pngpread pngread pngrio pngrtran pngrutil pngset pngtrans pngwio pngwrite pngwtran pngwutil";
     } else if (name == "zlib") {
       sources = "adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate inftrees trees uncompr zutil";

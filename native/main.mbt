@@ -125,6 +125,9 @@ fn main {
     let pair = rows[i].split(" ").map(s => s.to_owned()).collect()
     if pair[0] == "include" {
       flags.push("-I" + pair[1])
+    } else if pair[0] == "pinned" {
+      includes.push("-I" + pair[1])
+      flags.push("-I" + pair[1])
     } else if pair[0] == "system" {
       includes.push("-isystem")
       includes.push(pair[1])
@@ -141,7 +144,7 @@ fn main {
       files.push(pair[1])
     }
   }
-  if files.is_empty() { stop("no C++ files") }
+  if files.is_empty() { stop("no C or C++ files") }
   prepare("build")
   let fmt = ["clang-format-18", "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
   if cmd == "fmt" && opt == "" { fmt.push("-i") } else {
