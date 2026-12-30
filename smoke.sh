@@ -41,6 +41,7 @@ mkdir -p vendor/math/{src,include}
 printf '[package]\nname="math"\nedition="c++20"\n' > vendor/math/Cago.toml
 printf '\n[dependencies]\nmath={path="vendor/math"}\n' >> Cago.toml
 echo 'int answer();' > vendor/math/include/answer.hpp
+sed -i '1i#pragma once' vendor/math/include/answer.hpp
 printf '#include "answer.hpp"\nint answer() { return 1; }\n' > vendor/math/src/math.cpp
 printf '#include "answer.hpp"\nint main() { return answer() - 1; }\n' > src/main.cpp
 "$cli" fmt

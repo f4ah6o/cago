@@ -138,8 +138,10 @@ fn main {
   for file in files { fmt.push(file) }
   run(fmt)
   if cmd == "fmt" { return }
-  for file in files {
-    let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", "-xc++"]
+  for idx in 0..<files.length() {
+    let file = files[idx]
+    let language = if roles[idx] == "header" { "-xc++-header" } else { "-xc++" }
+    let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
     for flag in flags { tidy.push(flag) }
     run(tidy)
   }
