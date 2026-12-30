@@ -118,6 +118,7 @@ fn main {
   if cmd == "test" { flags.push("-UNDEBUG") }
   let vendors : Map[String, Array[String]] = Map([])
   let includes : Array[String] = []
+  let pinned : Array[String] = []
   let files : Array[String] = []
   let roles : Array[String] = []
   for i in 1..<rows.length() {
@@ -127,7 +128,7 @@ fn main {
       flags.push("-I" + pair[1])
     } else if pair[0] == "pinned" {
       includes.push("-I" + pair[1])
-      flags.push("-I" + pair[1])
+      pinned.push(pair[1])
     } else if pair[0] == "system" {
       includes.push("-isystem")
       includes.push(pair[1])
@@ -164,6 +165,10 @@ fn main {
     } else if is_c { "-xc" } else { "-xc++" }
     let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
     for flag in flags { tidy.push(if is_c && flag == flags[0] { "-std=c17" } else { flag }) }
+    for path in pinned {
+      tidy.push("-isystem")
+      tidy.push(path)
+    }
     run(tidy)
   }
   let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
@@ -172,6 +177,7 @@ fn main {
     flags.push("-target")
     flags.push(triple)
   }
+  for path in pinned { flags.push("-I" + path) }
   let cflags = flags.copy()
   cflags[0] = "-std=c17"
   let cc = zig + " cc " + cflags.join(" ")
