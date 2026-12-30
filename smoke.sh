@@ -133,3 +133,5 @@ reject "$cli" fmt --workspace --check
 "$cli" fmt --workspace --check
 printf '[workspace]\nmembers=["second","second"]\n' > Cago.toml
 reject "$cli" build --workspace
+printf '[workspace]\nmembers=[".."]\n' > Cago.toml
+reject "$cli" build --workspace
