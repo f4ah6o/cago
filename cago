@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 STYLE = "{BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"
-CHECKS = "-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr"
+CHECKS = "-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr"
 FLAGS = ["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wshadow", "-Wconversion"]
 SOURCES = {".cpp", ".cc", ".cxx"}
 HEADERS = {".h", ".hpp", ".hxx", ".hh", ".inl"}
@@ -100,8 +100,6 @@ def main():
     for path in files:
         run("clang-tidy-18", "--config={}", "--checks=" + CHECKS,
             "--warnings-as-errors=*", "--header-filter=.*", path, "--", "-xc++", *flags)
-    if cmd == "lint":
-        return
     units = [p for p in files if p.suffix in SOURCES]
     sources = [p for p in units if p.parts[0] == "src"]
     if not sources:
@@ -109,7 +107,7 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         for path in units:
             run("zig", "c++", *flags, "-c", path, "-o", Path(scratch) / "check.o")
-    if cmd == "check":
+    if cmd in ("lint", "check"):
         return
     out = Path("target") / ("release" if args.release else "debug")
     out.mkdir(parents=True, exist_ok=True)

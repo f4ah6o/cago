@@ -31,3 +31,6 @@ reject "$cli" check
 echo 'int main() { int unused; }' > tests/pass.cpp
 "$cli" fmt
 reject "$cli" lint
+echo 'int *ptr() { return 0; }' > tests/pass.cpp
+"$cli" fmt
+reject "$cli" lint
