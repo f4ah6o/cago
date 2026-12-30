@@ -1,0 +1,206 @@
+#define TOML_HEADER_ONLY 1
+#if __has_include(<toml++/toml.hpp>)
+#include <toml++/toml.hpp>
+#else
+#include <toml++/toml.h>
+#endif
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <regex>
+#include <set>
+#include <sstream>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+using namespace std;
+using Path = fs::path;
+
+void require(bool ok, string msg) {
+  if (!ok) throw runtime_error(msg);
+}
+
+string read_file(Path path) {
+  ifstream in(path);
+  require(in.good(), "cannot read " + path.string());
+  return {istreambuf_iterator<char>(in), {}};
+}
+
+void write_file(Path path, string data) {
+  require(!fs::is_symlink(path), "refusing symlink");
+  ofstream out(path);
+  out << data;
+  out.close();
+  require(out.good(), "cannot write " + path.string());
+}
+
+void validate(string name) {
+  require(regex_match(name, regex("[A-Za-z][A-Za-z0-9_-]*")), "invalid package name");
+}
+
+void init(string name, bool create) {
+  validate(name);
+  if (create) {
+    require(fs::create_directory(name), "project already exists");
+    fs::current_path(name);
+  }
+  require(!fs::exists("Cago.toml") && !fs::exists("src/main.cpp") && !fs::is_symlink("src"),
+          "project already exists or unsafe src");
+  fs::create_directory("src");
+  write_file("Cago.toml", "[package]\nname = \"" + name + "\"\nedition = \"c++20\"\n");
+  write_file("src/main.cpp", "#include <cstdio>\n\nint main() { std::puts(\"Hello, Cago!\"); }\n");
+  if (!fs::exists(".gitignore")) write_file(".gitignore", "/target/\n");
+}
+
+void checkout(string url, string rev, Path dest) {
+  require(regex_match(url, regex("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+")), "expected HTTPS git URL");
+  require(regex_match(rev, regex("[a-f0-9]{40}")), "expected full git rev");
+  // Keep Git arguments out of the shell program and reject dirty cached sources.
+  const char *script = R"SH(
+set -eu
+export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+if [ ! -d "$3" ]; then
+  [ "${CAGO_OFFLINE:-0}" != 1 ] || { echo "git dependency unavailable offline" >&2; exit 1; }
+  mkdir -p target/git
+  tmp=$(mktemp -d target/git/tmp.XXXXXX)
+  trap 'rm -rf "$tmp"' EXIT
+  git init -q "$tmp"
+  git -C "$tmp" remote add origin "$1"
+  git -C "$tmp" fetch -q --depth=1 origin "$2"
+  git -C "$tmp" checkout -q --detach "$2"
+  mv -T "$tmp" "$3"
+fi
+test "$(git -C "$3" config --get remote.origin.url)" = "$1"
+test "$(git -C "$3" rev-parse HEAD)" = "$2"
+dirty=$(git -C "$3" status --porcelain --ignored --untracked-files=all)
+test -z "$dirty"
+)SH";
+  pid_t pid = fork();
+  require(pid >= 0, "fork failed");
+  if (!pid) {
+    execl("/bin/bash", "bash", "-c", script, "git", url.c_str(), rev.c_str(), dest.c_str(), nullptr);
+    _exit(127);
+  }
+  int status;
+  require(waitpid(pid, &status, 0) == pid && status == 0, "cannot fetch or verify " + url);
+}
+
+struct Resolver {
+  map<string, Path> packages;
+  set<Path> active;
+  string edition;
+  ostringstream lock, rows;
+  bool writing;
+
+  void scan(Path root, bool library, bool external) {
+    static const set<string> units{".cpp", ".cc", ".cxx"};
+    static const set<string> headers{".h", ".hpp", ".hxx", ".hh", ".inl"};
+    static const regex suppression(R"(NOLINT|clang-format\s+off|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored)");
+    for (string kind : {"src", "include", "tests", "examples"}) {
+      if (library && (kind == "tests" || kind == "examples")) continue;
+      Path dir = root / kind;
+      require(!fs::is_symlink(dir), "symlink in sources");
+      if (!fs::exists(dir)) continue;
+      set<Path> files;
+      for (auto &entry : fs::recursive_directory_iterator(dir)) {
+        require(!entry.is_symlink(), "symlink in sources");
+        if (entry.is_regular_file()) files.insert(entry.path());
+      }
+      for (auto &file : files) {
+        string ext = file.extension();
+        if (!units.count(ext) && !headers.count(ext)) continue;
+        string path = file.lexically_relative(fs::current_path()).string();
+        require(regex_match(path, regex("[A-Za-z0-9_./-]+")), "unsupported path");
+        require(!regex_search(read_file(file), suppression), "inline suppression forbidden: " + path);
+        string role = headers.count(ext) ? "header" : kind;
+        if (role == "src" && file.stem() == "main") {
+          require(!library, "library has a main entry");
+          role = "main";
+        }
+        if (!(external && writing)) rows << role << " " << path << "\n";
+      }
+    }
+  }
+
+  void visit(Path root, string expected, Path boundary, bool external) {
+    root = fs::canonical(root);
+    auto relative = root.lexically_relative(boundary);
+    require(!relative.empty() && *relative.begin() != "..", "dependency outside project");
+    require(active.insert(root).second, "dependency cycle");
+    require(!fs::is_symlink(root / "Cago.toml"), "manifest symlink");
+    auto doc = toml::parse_file((root / "Cago.toml").string());
+    auto pkg = doc["package"].as_table();
+    auto deps = doc["dependencies"].as_table();
+    require(pkg && pkg->size() == 2 && doc.size() == (deps ? 2u : 1u), "invalid manifest fields");
+    string name = doc["package"]["name"].value_or(std::string{});
+    string lang = doc["package"]["edition"].value_or(std::string{});
+    validate(name);
+    require(lang == "c++17" || lang == "c++20" || lang == "c++23", "invalid edition");
+    if (expected.empty()) {
+      edition = lang;
+      rows << name << " " << lang << "\n";
+    } else require(name == expected && lang == edition, "dependency name or edition mismatch");
+    if (!packages.emplace(name, root).second) {
+      require(packages.at(name) == root, "ambiguous package " + name);
+      active.erase(root);
+      return;
+    }
+    string inc = (root / "include").lexically_relative(fs::current_path()).string();
+    require(regex_match(inc, regex("[A-Za-z0-9_./-]+")), "unsupported include path");
+    rows << "include " << inc << "\n";
+    scan(root, !expected.empty(), external);
+    if (deps) for (auto &&[key, node] : *deps) {
+      string dep(key.str());
+      validate(dep);
+      auto spec = node.as_table();
+      require(spec, "invalid dependency");
+      string path = (*spec)["path"].value_or(std::string{});
+      string url = (*spec)["git"].value_or(std::string{});
+      string rev = (*spec)["rev"].value_or(std::string{});
+      lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << dep << "\"\n";
+      if (spec->size() == 1 && regex_match(path, regex("[A-Za-z0-9_./-]+")) && path[0] != '/') {
+        lock << "path = \"" << path << "\"\n";
+        visit(root / path, dep, boundary, external);
+      } else {
+        require(spec->size() == 2 && !url.empty() && !rev.empty(), "expected path or git + rev");
+        Path dest = Path("target/git") / (dep + "-" + rev);
+        require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
+        checkout(url, rev, dest);
+        lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
+        visit(dest, dep, fs::canonical(dest), true);
+      }
+    }
+    active.erase(root);
+  }
+};
+
+int main(int argc, char **argv) try {
+  require(argc == 4, "invalid arguments");
+  string cmd(argv[1]), opt(argv[2]);
+  require(!fs::is_symlink("target"), "target symlink");
+  if (cmd == "new") init(opt, true);
+  else if (cmd == "init") init(fs::current_path().filename(), false);
+  else if (cmd == "graph") {
+    require(regex_match(opt, regex("target/[A-Za-z0-9_./-]+")) && opt.find("..") == string::npos,
+            "invalid graph path");
+    write_file(opt, argv[3]);
+  } else {
+    Resolver r;
+    r.writing = cmd == "fmt" && opt.empty();
+    r.lock << "version = 1\n";
+    r.visit(fs::current_path(), "", fs::current_path(), false);
+    if (string(argv[3]) == "locked") {
+      require(read_file("Cago.lock") == r.lock.str(), "stale Cago.lock");
+    } else if (!fs::exists("Cago.lock") || read_file("Cago.lock") != r.lock.str()) {
+      require(!fs::exists("Cago.lock.tmp"), "lock update in progress");
+      write_file("Cago.lock.tmp", r.lock.str());
+      fs::rename("Cago.lock.tmp", "Cago.lock");
+    }
+    cout << r.rows.str();
+  }
+} catch (const exception &e) {
+  cerr << "cago: " << e.what() << "\n";
+  return 1;
+}

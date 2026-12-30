@@ -51,5 +51,9 @@ echo '// changed' >> vendor/math/include/answer.hpp
 "$cli" build > "$work/rebuilt"
 grep 'math.cpp' "$work/rebuilt"
 grep 'main.cpp' "$work/rebuilt"
+"$cli" build --locked
+reject "$cli" run --target aarch64-linux-musl
+"$cli" build --locked --target aarch64-linux-musl
+readelf -h target/aarch64-linux-musl/debug/hello | grep AArch64
 printf '\n[dependencies]\nhello={path="../.."}\n' >> vendor/math/Cago.toml
 reject "$cli" check
