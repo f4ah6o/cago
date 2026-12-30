@@ -47,3 +47,16 @@ moonbit_bytes_t cago_exec(int capture) {
   }
   return data;
 }
+
+moonbit_bytes_t cago_helper(void) {
+  char path[4096];
+  ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+  if (n < 0 || n == sizeof(path) - 1) exit(1);
+  path[n] = 0;
+  char *name = strrchr(path, '/');
+  if (!name || name - path + 16 >= sizeof(path)) exit(1);
+  strcpy(name + 1, "cago-manifest");
+  moonbit_bytes_t data = moonbit_make_bytes(strlen(path), 0);
+  memcpy(data, path, strlen(path));
+  return data;
+}

@@ -19,28 +19,51 @@ fn stop(reason : String) -> Unit {
   quit(1)
 }
 
+extern "C" fn helper_path() -> Bytes = "cago_helper"
+
 fn main {
   let argv = @env.args()
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
-  let opt = if argv.length() > 2 { argv[2] } else { "" }
-  let helper = ["python3", "-I", "-c", manifest_script(), cmd, opt]
+  let tool = try! @utf8.decode(helper_path())
   if cmd == "help" || cmd == "--help" {
-    println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release]")
+    println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
     return
   }
   if cmd == "new" || cmd == "init" {
     if argv.length() != (if cmd == "new" { 3 } else { 2 }) { stop("invalid arguments") }
-    run(helper)
+    run([tool, cmd, if cmd == "new" { argv[2] } else { "" }, ""])
     return
   }
-  if !["fmt", "lint", "check", "build", "run", "test"].contains(cmd) ||
-    argv.length() > 3 || (argv.length() == 3 && opt != (if cmd == "fmt" { "--check" } else { "--release" })) {
-    stop("invalid command or option")
+  if !["fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
+    stop("invalid command")
   }
+  let mut opt = ""
+  let mut locked = ""
+  let mut triple = ""
+  let mut i = 2
+  while i < argv.length() {
+    let flag = argv[i]
+    if flag == "--locked" && locked == "" {
+      locked = "locked"
+    } else if flag == "--target" && cmd == "build" && triple == "" && i + 1 < argv.length() {
+      i = i + 1
+      triple = argv[i]
+      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu"].contains(triple) {
+        stop("unsupported target")
+      }
+    } else if opt == "" && flag == (if cmd == "fmt" { "--check" } else { "--release" }) {
+      opt = flag
+    } else {
+      stop("invalid option")
+    }
+    i = i + 1
+  }
+  let helper = [tool, cmd, opt, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_string()).collect()
   let meta = rows[0].split(" ").map(s => s.to_string()).collect()
   let release = opt == "--release"
-  let out = if release { "target/release" } else { "target/debug" }
+  let base = if triple == "" { "target" } else { "target/" + triple }
+  let out = base + (if release { "/release" } else { "/debug" })
   let flags = ["-std=" + meta[1], "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wshadow", "-Wconversion"]
   if release {
     flags.push("-O3")
@@ -77,7 +100,11 @@ fn main {
     run(tidy)
   }
   let zig = invoke(["bash", "-c", zig_script()], true).trim().to_string()
-  run(["python3", "-I", "-c", "import re,sys; sys.exit(0 if re.fullmatch(r'[a-zA-Z0-9_./+-]+',sys.argv[1]) else 'unsupported Zig path')", zig])
+  run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
+  if triple != "" {
+    flags.push("-target")
+    flags.push(triple)
+  }
   let compiler = zig + " c++ " + flags.join(" ")
   let dir = out + (if cmd == "test" { "/.tests" } else { "/.objects" })
   run(["mkdir", "-p", dir])
@@ -116,14 +143,14 @@ fn main {
       programs.push(exe)
     }
   } else if cmd != "lint" && cmd != "check" {
-    let exe = out + "/" + meta[0]
+    let exe = out + "/" + meta[0] + (if triple == "x86_64-windows-gnu" { ".exe" } else { "" })
     graph.push("build " + exe + ": link " + mains.join(" ") + " " + common.join(" "))
     programs.push(exe)
   }
   for exe in programs { targets.push(exe) }
   graph.push("default " + targets.join(" "))
   let path = dir + "/build.ninja"
-  run(["python3", "-I", "-c", "import sys; open(sys.argv[1],'w').write(sys.argv[2])", path, graph.join("\n") + "\n"])
+  run([tool, "graph", path, graph.join("\n") + "\n"])
   run(["ninja", "-f", path])
   if cmd == "run" || cmd == "test" {
     for exe in programs { run([exe]) }
