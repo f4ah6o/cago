@@ -5,6 +5,7 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -105,8 +106,9 @@ def main():
     sources = [p for p in units if p.parts[0] == "src"]
     if not sources:
         raise ValueError("missing src translation unit")
-    for path in units:
-        run("zig", "c++", *flags, "-fsyntax-only", path)
+    with tempfile.TemporaryDirectory() as scratch:
+        for path in units:
+            run("zig", "c++", *flags, "-c", path, "-o", Path(scratch) / "check.o")
     if cmd == "check":
         return
     out = Path("target") / ("release" if args.release else "debug")

@@ -17,7 +17,7 @@ See the CI workflow for the Ubuntu setup.
 ## Quality policy
 
 Every build, run and test requires a clean `fmt --check`, clang-tidy
-and Zig syntax checks. No skip option. Missing tools fail the command.
+and Zig compilation checks. No skip option. Missing tools fail the command.
 Formatting never rewrites files during a build. Lint treats diagnostics
 as errors, including analyzer, bugprone, performance and use-nullptr
 checks. Compiler flags include -Werror, -Wconversion and -Wshadow.
