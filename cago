@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Build small C++ executables with a single enforced style."""
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+STYLE = "{BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"
+CHECKS = "-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr"
+FLAGS = ["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wshadow", "-Wconversion"]
+SOURCES = {".cpp", ".cc", ".cxx"}
+HEADERS = {".h", ".hpp", ".hxx", ".hh", ".inl"}
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def validate(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
+        raise ValueError("expected a simple package name")
+
+
+def init(root, name):
+    validate(name)
+    files = {
+        "Cago.toml": f'[package]\nname = "{name}"\nedition = "c++20"\n',
+        "src/main.cpp": '#include <cstdio>\n\nint main() { std::puts("Hello, Cago!"); }\n',
+    }
+    if any((root / path).exists() for path in files):
+        raise ValueError("manifest or entry point already exists")
+    for path, contents in files.items():
+        dest = root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("x") as stream:
+            stream.write(contents)
+    if not (root / ".gitignore").exists():
+        with (root / ".gitignore").open("x") as stream:
+            stream.write("/target/\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("new").add_argument("name")
+    commands.add_parser("init")
+    commands.add_parser("fmt").add_argument("--check", action="store_true")
+    for command in ("lint", "check", "build", "run", "test"):
+        commands.add_parser(command).add_argument("--release", action="store_true")
+    args = parser.parse_args()
+    cmd = args.command
+    if cmd == "new":
+        validate(args.name)
+        Path(args.name).mkdir()
+        return init(Path(args.name), args.name)
+    if cmd == "init":
+        return init(Path.cwd(), Path.cwd().name)
+
+    with open("Cago.toml", "rb") as stream:
+        manifest = tomllib.load(stream)
+    package = manifest.get("package")
+    if set(manifest) != {"package"} or not isinstance(package, dict) or set(package) != {"name", "edition"}:
+        raise ValueError("only [package] name and edition are supported")
+    name = package["name"]
+    validate(name)
+    edition = package["edition"]
+    if edition not in ("c++17", "c++20", "c++23"):
+        raise ValueError("unsupported C++ edition")
+
+    files = []
+    for root in map(Path, ("src", "include", "tests", "examples")):
+        if root.is_symlink():
+            raise ValueError(f"symlink: {root}")
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink():
+                raise ValueError(f"symlink: {path}")
+            if path.is_file() and path.suffix in SOURCES | HEADERS:
+                files.append(path)
+    if not files:
+        raise ValueError("no C++ files found")
+    for path in files:
+        if re.search(r"NOLINT|clang-format\s+off|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored", path.read_text()):
+            raise ValueError(f"{path}: inline suppression forbidden")
+
+    write = cmd == "fmt" and not args.check
+    mode = ["-i"] if write else ["--dry-run", "--Werror"]
+    run("clang-format-18", "-style=" + STYLE, *mode, *files)
+    if cmd == "fmt":
+        return
+
+    flags = ["-std=" + edition, "-Iinclude", *FLAGS]
+    if args.release:
+        flags += ["-O3", "-DNDEBUG"]
+    else:
+        flags += ["-O0", "-g"]
+    for path in files:
+        run("clang-tidy-18", "--config={}", "--checks=" + CHECKS,
+            "--warnings-as-errors=*", "--header-filter=.*", path, "--", "-xc++", *flags)
+    units = [p for p in files if p.suffix in SOURCES]
+    sources = [p for p in units if p.parts[0] == "src"]
+    if not sources:
+        raise ValueError("missing src translation unit")
+    with tempfile.TemporaryDirectory() as scratch:
+        for path in units:
+            run("zig", "c++", *flags, "-c", path, "-o", Path(scratch) / "check.o")
+    if cmd in ("lint", "check"):
+        return
+    out = Path("target") / ("release" if args.release else "debug")
+    out.mkdir(parents=True, exist_ok=True)
+    if cmd == "test":
+        tests = [p for p in units if p.parts[0] == "tests"]
+        if not tests:
+            raise ValueError("no tests found")
+        shared = [p for p in sources if p.stem != "main"]
+        for index, test in enumerate(tests):
+            binary = out / f".test-{index}"
+            run("zig", "c++", *flags, "-UNDEBUG", test, *shared, "-o", binary)
+            run(binary)
+        return
+    binary = out / name
+    run("zig", "c++", *flags, *sources, "-o", binary)
+    if cmd == "run":
+        run(binary)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
+    except (ValueError, OSError) as error:
+        sys.exit(f"cago: {error}")
