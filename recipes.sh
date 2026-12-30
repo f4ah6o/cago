@@ -51,5 +51,17 @@ if "$cli" build --locked; then exit 1; fi
 echo 'int main() { int unused; }' > src/main.cpp
 "$cli" fmt
 if "$cli" lint --locked; then exit 1; fi
-sed -i 's|headers = "include"|headers = "../escape"|g' Cago.toml
-if "$cli" check; then exit 1; fi
+"$cli" remove fmt
+url=https://github.com/fmtlib/fmt.git
+rev=123913715afeb8a437e6388b4473fcc4753e1c9a
+sha256sum Cago.toml Cago.lock > "$work/checksums"
+reject_add() {
+    if "$cli" add fmt --git "$url" --rev "$rev" --headers "$1"; then exit 1; fi
+    sha256sum -c "$work/checksums"
+}
+reject_add ../escape
+reject_add /tmp
+reject_add missing
+reject_add 'include -Wno-error'
+"$cli" add fmt --git "$url" --rev "$rev" --headers include
+grep -F 'headers = "include"' Cago.lock

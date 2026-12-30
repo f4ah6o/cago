@@ -121,7 +121,7 @@ struct Resolver {
   string edition;
   ostringstream lock, rows;
   bool writing;
-  map<string, string> headers;
+  map<string, string> header_roots;
 
   void add_headers(const string &name, const Path &dest, const string &dir) {
     require(dir == "." || regex_match(dir, regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")),
@@ -131,24 +131,24 @@ struct Resolver {
       root /= part;
       require(!fs::is_symlink(root) && fs::is_directory(root), "missing or unsafe header directory");
     }
-    for (auto &file : fs::recursive_directory_iterator(root)) {
-      if (file.path() == dest / ".git") continue;
-      require(!file.is_symlink(), "symlink in header package");
+    for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {
+      require(!it->is_symlink(), "symlink in header package");
+      if (it->path().filename() == ".git") it.disable_recursion_pending();
     }
     auto location = fs::canonical(root);
     require(packages.emplace(name, location).second || packages.at(name) == location,
             "conflicting header dependency " + name);
-    require(headers.emplace(name, root.string()).second || headers.at(name) == root.string(),
+    require(header_roots.emplace(name, root.string()).second || header_roots.at(name) == root.string(),
             "conflicting header directory");
     lock << "headers = \"" << dir << "\"\n";
   }
 
   void emit_headers() {
-    for (const auto &item : headers) rows << "system " << item.second << "\n";
-    if (headers.count("fmt")) {
+    for (const auto &item : header_roots) rows << "system " << item.second << "\n";
+    if (header_roots.count("fmt")) {
       rows << "define FMT_HEADER_ONLY\n";
       // Two fmt implementations in one translation unit can violate the ODR.
-      if (headers.count("spdlog")) rows << "define SPDLOG_FMT_EXTERNAL\n";
+      if (header_roots.count("spdlog")) rows << "define SPDLOG_FMT_EXTERNAL\n";
     }
   }
 
@@ -354,9 +354,13 @@ void edit(int argc, char **argv) {
     string flag = argc > 3 ? argv[3] : "";
     if (argc == 5 && flag == "--path") {
       spec.insert("path", string(argv[4]));
-    } else if (argc == 7 && flag == "--git" && string(argv[5]) == "--rev") {
+    } else if ((argc == 7 || argc == 9) && flag == "--git" && string(argv[5]) == "--rev") {
       spec.insert("git", string(argv[4]));
       spec.insert("rev", string(argv[6]));
+      if (argc == 9) {
+        require(string(argv[7]) == "--headers", "expected --headers DIR");
+        spec.insert("headers", string(argv[8]));
+      }
     } else if (argc == 5 && flag == "--rev" && present) {
       spec.insert("git", (*deps)[name]["git"].value_or(string{}));
       spec.insert("rev", string(argv[4]));

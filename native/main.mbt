@@ -33,7 +33,7 @@ fn main {
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
     println("cago setup | clangd [ARGS] | compdb")
-    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA] | remove NAME | build/check/test/fmt/lint --workspace")
+    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA [--headers DIR]] | remove NAME | build/check/test/fmt/lint --workspace")
     println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
     return
   }
