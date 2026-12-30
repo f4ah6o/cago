@@ -1,3 +1,19 @@
 [scope_exit]
 latest = "1.0.0"
 "1.0.0" = { git = "https://github.com/f4ah6o/cago.git", rev = "5e2f645a13833e7f165a71144ec8bc8d53977303", subdir = "registry/scope_exit" }
+
+[fmt]
+latest = "11.1.4"
+"11.1.4" = { git = "https://github.com/fmtlib/fmt.git", rev = "123913715afeb8a437e6388b4473fcc4753e1c9a", headers = "include" }
+
+[spdlog]
+latest = "1.15.1"
+"1.15.1" = { git = "https://github.com/gabime/spdlog.git", rev = "f355b3d58f7067eee1706ff3c801c2361011f3d5", headers = "include" }
+
+[nlohmann_json]
+latest = "3.11.3"
+"3.11.3" = { git = "https://github.com/nlohmann/json.git", rev = "9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03", headers = "single_include" }
+
+[doctest]
+latest = "2.4.11"
+"2.4.11" = { git = "https://github.com/doctest/doctest.git", rev = "ae7a13539fb71f270b87eb2e874fbac80bc8dda2", headers = "." }

@@ -33,7 +33,7 @@ fn main {
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
     println("cago setup | clangd [ARGS] | compdb")
-    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA] | remove NAME | build/check/test/fmt/lint --workspace")
+    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA [--headers DIR]] | remove NAME | build/check/test/fmt/lint --workspace")
     println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
     return
   }
@@ -123,6 +123,11 @@ fn main {
     let pair = rows[i].split(" ").map(s => s.to_owned()).collect()
     if pair[0] == "include" {
       flags.push("-I" + pair[1])
+    } else if pair[0] == "system" {
+      flags.push("-isystem")
+      flags.push(pair[1])
+    } else if pair[0] == "define" {
+      flags.push("-D" + pair[1])
     } else {
       roles.push(pair[0])
       files.push(pair[1])

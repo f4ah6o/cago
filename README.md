@@ -169,3 +169,56 @@ flags and project includes. System headers may differ from Zig libc++.
 Configure the editor's language server command as `cago clangd`.
 To verify, run `cago clangd --check=src/main.cpp --compile-commands-dir=.`.
 Cago preserves a pre-existing or manually edited root database. Move it aside before requesting a new database with cago compdb.
+
+## Header-only packages
+
+The bundled recipes fetch upstream Git commits unchanged. Run these from
+a C++20 package using the bundled index.
+
+| Command | Version | Include |
+| --- | --- | --- |
+| `cago add fmt` | 11.1.4 | `<fmt/format.h>` |
+| `cago add spdlog` | 1.15.1 | `<spdlog/spdlog.h>` |
+| `cago add nlohmann_json` | 3.11.3 | `<nlohmann/json.hpp>` |
+| `cago add doctest` | 2.4.11 | `<doctest/doctest.h>` |
+
+For example, after adding fmt, spdlog and nlohmann_json, put this in src/main.cpp:
+
+```cpp
+#include <fmt/format.h>
+#include <nlohmann/json.hpp>
+#include <spdlog/spdlog.h>
+
+int main() {
+  try {
+    const auto data = nlohmann::json::parse(R"({"answer":42})");
+    const auto message = fmt::format("answer={}", data.at("answer").get<int>());
+    spdlog::info("{}", message);
+    return message == "answer=42" ? 0 : 1;
+  } catch (...) {
+    return 1;
+  }
+}
+```
+
+Run `cago fmt` and `cago run --locked`. With doctest installed, define
+DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN before including the header in each
+standalone test file under tests/. Use `cago test` to run them.
+
+For another header-only package, specify a Git commit and a single include
+root. The upstream project needs no Cago.toml. For example:
+
+```sh
+cago add fmt --git https://github.com/fmtlib/fmt.git \
+  --rev 123913715afeb8a437e6388b4473fcc4753e1c9a --headers include
+```
+
+Registry releases can set `headers = "include"` or `headers = "."` instead
+of subdir. Only trusted, pinned Git trees are supported. Header roots are
+recorded in the lockfile and passed via -isystem to Zig, clang-tidy and the
+editor. These external headers are never reformatted. Project code retains
+all quality checks. No upstream build scripts run. Recipes currently support
+one header directory and no compiled source files. Cago defines FMT_HEADER_ONLY
+for the fmt recipe and selects SPDLOG_FMT_EXTERNAL when both packages are
+present. Otherwise spdlog uses its bundled fmt. Run `bash recipes.sh` for
+the upstream integration suite.
