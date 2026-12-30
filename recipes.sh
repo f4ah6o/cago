@@ -12,7 +12,8 @@ cat > src/main.cpp <<'CPP'
 
 int main() { spdlog::info("standalone {}", 42); }
 CPP
-"$cli" run --locked | grep 'standalone 42'
+"$cli" run --locked | tee "$work/standalone.log"
+grep 'standalone 42' "$work/standalone.log"
 "$cli" add fmt --version '^11.0.0'
 "$cli" add nlohmann_json
 "$cli" add doctest
@@ -23,14 +24,16 @@ cat > src/main.cpp <<'CPP'
 #include <spdlog/spdlog.h>
 
 int main() {
-  const auto data = nlohmann::json::parse(R"({"answer":42})");
-  const auto message = fmt::format("answer={}", data.at("answer").get<int>());
+  const nlohmann::json data = {{"answer", 42}};
+  const int value = data.at("answer").get<int>();
+  const auto message = fmt::format("answer={}", value);
   spdlog::info("{}", message);
-  return message == "answer=42" ? 0 : 1;
+  return value == 42 ? 0 : 1;
 }
 CPP
 "$cli" fmt
-"$cli" run --locked | grep 'answer=42'
+"$cli" run --locked | tee "$work/combined.log"
+grep 'answer=42' "$work/combined.log"
 grep -q -- '-DFMT_HEADER_ONLY' compile_commands.json
 grep -q -- '-DSPDLOG_FMT_EXTERNAL' compile_commands.json
 mkdir tests
