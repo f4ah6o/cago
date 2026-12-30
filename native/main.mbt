@@ -19,12 +19,11 @@ fn stop(reason : String) -> Unit {
   quit(1)
 }
 
-extern "C" fn helper_path() -> Bytes = "cago_helper"
 
 fn main {
   let argv = @env.args()
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
-  let tool = try! @utf8.decode(helper_path())
+  let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
     println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
     return

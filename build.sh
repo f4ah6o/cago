@@ -3,6 +3,10 @@ set -eu
 for file in zig.sh; do
   { echo "fn ${file%.*}_script() -> String {"; sed "s/^/  #|/" "$file"; echo "}"; } > "native/${file%.*}_generated.mbt"
 done
-g++ -std=c++17 -O2 -Wall -Wextra -Werror manifest.cpp -o cago-manifest
+mkdir -p target/native
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -fPIC -c manifest.cpp -o target/native/manifest.o
+ar rcs target/native/libcagometa.a target/native/manifest.o
+export LIBRARY_PATH="$PWD/target/native${LIBRARY_PATH:+:$LIBRARY_PATH}"
+moon clean
 moon build --target native --release
 cp _build/native/release/build/native/native.exe cago

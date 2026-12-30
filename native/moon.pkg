@@ -2,4 +2,4 @@ import {
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
 }
-options("is-main": true, "native-stub": ["process.c"])
+options("is-main": true, "native-stub": ["process.c"], link: { "native": { "cc-link-flags": "-Wl,--whole-archive -lcagometa -Wl,--no-whole-archive -Wl,--no-as-needed -lstdc++" } })

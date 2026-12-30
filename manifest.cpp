@@ -177,7 +177,7 @@ struct Resolver {
   }
 };
 
-int main(int argc, char **argv) try {
+extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc == 4, "invalid arguments");
   string cmd(argv[1]), opt(argv[2]);
   require(!fs::is_symlink("target"), "target symlink");
@@ -202,6 +202,7 @@ int main(int argc, char **argv) try {
     }
     cout << r.rows.str();
   }
+  return 0;
 } catch (const exception &e) {
   cerr << "cago: " << e.what() << "\n";
   return 1;
