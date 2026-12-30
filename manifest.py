@@ -43,6 +43,8 @@ def project():
 
     def visit(root, expected=None):
         key = root.resolve(strict=True)
+        if not key.is_relative_to(Path.cwd()):
+            raise ValueError("dependency outside project")
         if key in active:
             raise ValueError(f"dependency cycle at {root}")
         with (root / "Cago.toml").open("rb") as stream:

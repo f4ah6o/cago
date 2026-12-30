@@ -34,3 +34,22 @@ reject "$cli" lint
 echo 'int *ptr() { return 0; }' > tests/pass.cpp
 "$cli" fmt
 reject "$cli" lint
+rm tests/pass.cpp
+mkdir -p vendor/math/{src,include}
+printf '[package]\nname="math"\nedition="c++20"\n' > vendor/math/Cago.toml
+printf '\n[dependencies]\nmath={path="vendor/math"}\n' >> Cago.toml
+echo 'int answer();' > vendor/math/include/answer.hpp
+printf '#include "answer.hpp"\nint answer() { return 1; }\n' > vendor/math/src/math.cpp
+printf '#include "answer.hpp"\nint main() { return answer() - 1; }\n' > src/main.cpp
+"$cli" fmt
+"$cli" run
+export CAGO_OFFLINE=1
+"$cli" build > "$work/repeat"
+grep 'no work to do' "$work/repeat"
+sleep 1
+echo '// changed' >> vendor/math/include/answer.hpp
+"$cli" build > "$work/rebuilt"
+grep 'math.cpp' "$work/rebuilt"
+grep 'main.cpp' "$work/rebuilt"
+printf '\n[dependencies]\nhello={path="../.."}\n' >> vendor/math/Cago.toml
+reject "$cli" check
