@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 for file in zig.sh; do
-  { echo "fn ${file%.*}_script() -> String {"; sed "s/^/  #|/" "$file"; echo "}"; } > "native/${file%.*}_generated.mbt"
+  { echo "fn ${file%.*}_script() -> String {"; echo "  let script ="; sed "s/^/    #|/" "$file"; echo "  script"; echo "}"; } > "native/${file%.*}_generated.mbt"
 done
 mkdir -p target/native
 g++ -std=c++17 -O2 -Wall -Wextra -Werror -fPIC -c manifest.cpp -o target/native/manifest.o

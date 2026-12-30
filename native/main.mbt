@@ -79,8 +79,8 @@ fn main {
     i = i + 1
   }
   let helper = [tool, cmd, opt, locked]
-  let rows = invoke(helper, true).split("\n").map(s => s.to_string()).collect()
-  let meta = rows[0].split(" ").map(s => s.to_string()).collect()
+  let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()
+  let meta = rows[0].split(" ").map(s => s.to_owned()).collect()
   let release = opt == "--release"
   let base = if triple == "" { "target" } else { "target/" + triple }
   let out = base + (if release { "/release" } else { "/debug" })
@@ -97,7 +97,7 @@ fn main {
   let roles : Array[String] = []
   for i in 1..<rows.length() {
     if rows[i] == "" { continue }
-    let pair = rows[i].split(" ").map(s => s.to_string()).collect()
+    let pair = rows[i].split(" ").map(s => s.to_owned()).collect()
     if pair[0] == "include" {
       flags.push("-I" + pair[1])
     } else {
@@ -119,7 +119,7 @@ fn main {
     for flag in flags { tidy.push(flag) }
     run(tidy)
   }
-  let zig = invoke(["bash", "-c", zig_script()], true).trim().to_string()
+  let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
   run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
   if triple != "" {
     flags.push("-target")
