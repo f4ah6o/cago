@@ -9,7 +9,7 @@ if [[ -z $4 ]]; then dir=.; fi
 tmp=$(mktemp "$dir/.compile_commands.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 # clangd expects a single driver token; Zig's c++ subcommand is otherwise an input file.
-"$ninja" -f "$1" -t compdb compile | sed -E 's@("command": *")[^ "]+ c[+][+] @\1clang++ @' > "$tmp"
+"$ninja" -f "$1" -t compdb compile c_compile vendor | sed -E 's@("command": *")[^ "]+ c[+][+] @\1clang++ @' | sed -E 's@("command": *")[^ "]+ cc @\1clang @' > "$tmp"
 dest="$dir/compile_commands.json"
 stamp=target/.cago-compdb-sha256
 if [[ $dir == . ]]; then

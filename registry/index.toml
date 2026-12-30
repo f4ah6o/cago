@@ -17,3 +17,15 @@ latest = "3.11.3"
 [doctest]
 latest = "2.4.11"
 "2.4.11" = { git = "https://github.com/doctest/doctest.git", rev = "ae7a13539fb71f270b87eb2e874fbac80bc8dda2", headers = "." }
+
+[zlib]
+latest = "1.3.1"
+"1.3.1" = { recipe = "zlib", git = "https://github.com/madler/zlib.git", rev = "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf" }
+
+[libpng]
+latest = "1.6.54"
+"1.6.54" = { recipe = "libpng", git = "https://github.com/pnggroup/libpng.git", rev = "02f2b4f4699f0ef9111a6534f093b53732df4452", requires = "zlib" }
+
+[sqlite]
+latest = "3.55.0"
+"3.55.0" = { recipe = "sqlite", archive = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip", sha3 = "d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214" }

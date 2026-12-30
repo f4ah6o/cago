@@ -115,6 +115,47 @@ const char *public_index =
 #include "target/native/index.inc"
 ;
 
+Path sqlite_source(string url, string sum) {
+  const char *script = R"SH(
+set -euo pipefail
+mkdir -p target/amalgamation
+tmp=$(mktemp -d target/amalgamation/tmp.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+zip=target/amalgamation/$2.zip
+if [[ ! -f $zip ]]; then
+  [[ ${CAGO_OFFLINE:-0} != 1 ]] || { echo 'SQLite unavailable offline' >&2; exit 1; }
+  curl -q --proto '=https' --proto-redir '=https' --retry 2 -fsSL "$1" -o "$tmp/pkg"
+  zip=$tmp/pkg
+fi
+[[ $(openssl dgst -sha3-256 -r "$zip" | cut -d' ' -f1) == "$2" ]] || { echo 'SQLite checksum mismatch' >&2; exit 1; }
+if [[ $zip == "$tmp/pkg" ]]; then
+  mv -T "$zip" "target/amalgamation/$2.zip"
+  zip=target/amalgamation/$2.zip
+fi
+mkdir -p "$3"
+for file in sqlite3.c sqlite3.h sqlite3ext.h; do
+  unzip -p "$zip" "sqlite-amalgamation-3550000/$file" > "$tmp/$file"
+  [[ ! -L "$3/$file" ]] || exit 1
+  if [[ -e "$3/$file" ]]; then
+    cmp "$tmp/$file" "$3/$file" || exit 1
+  else
+    mv -T "$tmp/$file" "$3/$file"
+  fi
+done
+)SH";
+  Path dest = Path("target/amalgamation") / sum;
+  require(!fs::is_symlink("target/amalgamation") && !fs::is_symlink(dest), "SQLite cache symlink");
+  pid_t pid = fork();
+  require(pid >= 0, "fork failed");
+  if (!pid) {
+    execl("/bin/bash", "bash", "-c", script, "sqlite", url.c_str(), sum.c_str(), dest.c_str(), nullptr);
+    _exit(127);
+  }
+  int status;
+  require(waitpid(pid, &status, 0) == pid && status == 0, "cannot verify SQLite amalgamation");
+  return dest;
+}
+
 struct Resolver {
   map<string, Path> packages;
   set<Path> active;
@@ -122,6 +163,74 @@ struct Resolver {
   ostringstream lock, rows;
   bool writing;
   map<string, string> header_roots;
+
+  set<string> compiled;
+
+  void library(string name, const toml::table *requested) {
+    auto catalog = toml::parse(string_view(public_index));
+    auto ver = catalog[name]["latest"].value_or(string{});
+    auto release = catalog[name][ver].as_table();
+    require(release && (*release)["recipe"].value_or(string{}) == name, "unknown compiled recipe");
+    if (requested) {
+      auto spec = *requested;
+      require(spec["version"].value_or(string{}) == ver, "invalid recipe version");
+      spec.erase("version");
+      if (spec.contains("requirement")) {
+        auto req = spec["requirement"].value_or(string{});
+        require(matches(req, parse_version(ver)), "recipe version outside requirement");
+        lock << "requirement = \"" << req << "\"\n";
+        spec.erase("requirement");
+      }
+      require(spec == *release, "compiled recipe does not match bundled pin");
+    }
+    lock << "recipe = \"" << name << "\"\nversion = \"" << ver << "\"\n";
+    string url = (*release)["git"].value_or(string{});
+    string rev = (*release)["rev"].value_or(string{});
+    if (name == "sqlite") {
+      url = (*release)["archive"].value_or(string{});
+      rev = (*release)["sha3"].value_or(string{});
+      lock << "archive = \"" << url << "\"\nsha3 = \"" << rev << "\"\n";
+    } else {
+      lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
+    }
+    if (!compiled.insert(name).second) return;
+    require(!packages.count(name), "conflicting package " + name);
+    Path dest = Path("target/git") / (name + "-" + rev);
+    if (name == "sqlite") {
+      dest = sqlite_source(url, rev);
+    } else {
+      require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
+      checkout(url, rev, dest);
+    }
+    packages.emplace(name, fs::canonical(dest));
+    rows << "system " << dest.string() << "\n";
+    string sources;
+    if (name == "libpng") {
+      Path config = Path("target") / ("png-config-" + rev);
+      require(!fs::is_symlink(config), "config symlink");
+      fs::create_directories(config);
+      auto header = config / "pnglibconf.h";
+      auto data = read_file(dest / "scripts/pnglibconf.h.prebuilt");
+      if (!fs::exists(header) || read_file(header) != data) write_file(header, data);
+      rows << "system " << config.string() << "\n";
+      sources = "png pngerror pngget pngmem pngpread pngread pngrio pngrtran pngrutil pngset pngtrans pngwio pngwrite pngwtran pngwutil";
+    } else if (name == "zlib") {
+      sources = "adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate inftrees trees uncompr zutil";
+    } else {
+      sources = "sqlite3";
+    }
+    istringstream names(sources);
+    for (string file; names >> file;) {
+      auto path = dest / (file + ".c");
+      require(fs::is_regular_file(path) && !fs::is_symlink(path), "missing recipe source " + file);
+      rows << "vendor " << name << " " << path.string() << "\n";
+    }
+    if (release->contains("requires")) {
+      auto child = (*release)["requires"].value_or(string{});
+      lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << child << "\"\n";
+      library(child, nullptr);
+    }
+  }
 
   void add_headers(const string &name, const Path &dest, const string &dir) {
     require(dir == "." || regex_match(dir, regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")),
@@ -154,7 +263,7 @@ struct Resolver {
 
 
   void scan(Path root, bool library, bool external) {
-    static const set<string> units{".cpp", ".cc", ".cxx"};
+    static const set<string> units{".c", ".cpp", ".cc", ".cxx"};
     static const set<string> headers{".h", ".hpp", ".hxx", ".hh", ".inl"};
     static const regex suppression(R"(NOLINT|clang-format\s+off|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored)");
     for (string kind : {"src", "include", "tests", "examples"}) {
@@ -219,6 +328,11 @@ struct Resolver {
       string url = (*spec)["git"].value_or(std::string{});
       string rev = (*spec)["rev"].value_or(std::string{});
       lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << dep << "\"\n";
+      if (spec->contains("recipe")) {
+        library(dep, spec);
+        continue;
+      }
+      require(!compiled.count(dep), "conflicting package " + dep);
       if (spec->size() == 1 && regex_match(path, regex("[A-Za-z0-9_./-]+")) && path[0] != '/') {
         lock << "path = \"" << path << "\"\n";
         visit(root / path, dep, boundary, external);
@@ -326,7 +440,7 @@ toml::table lookup(string name, string version) {
   }
   parse_version(version);
   auto release = entry[version].as_table();
-  require(release && release->size() == ((release->contains("subdir") || release->contains("headers")) ? 3u : 2u) && release->contains("git") && release->contains("rev"),
+  require(release && (release->contains("recipe") || (release->size() == ((release->contains("subdir") || release->contains("headers")) ? 3u : 2u) && release->contains("git") && release->contains("rev"))),
           "missing registry release");
   auto spec = *release;
   spec.insert("version", version);
