@@ -135,3 +135,44 @@ printf '[workspace]\nmembers=["second","second"]\n' > Cago.toml
 reject "$cli" build --workspace
 printf '[workspace]\nmembers=[".."]\n' > Cago.toml
 reject "$cli" build --workspace
+
+cd "$work/consumer"
+"$cli" remove math
+for v in 0.0.1 0.0.2 0.2.1 0.2.9 0.3.0 1.0.10 1.9.0 1.10.0 2.0.0 3.0.0-rc.1; do
+  printf '"%s" = {git="https://example.org/math.git", rev="%s"}\n' "$v" "$rev" >> Cago.registry.toml
+done
+"$cli" add math --version '^1.0.0'
+grep 'version = "1.10.0"' Cago.lock
+"$cli" update math
+grep 'version = "1.10.0"' Cago.lock
+"$cli" update math --version '~1.0.0'
+grep 'version = "1.0.10"' Cago.lock
+"$cli" update math --version '^0.2.0'
+grep 'version = "0.2.9"' Cago.lock
+"$cli" update math --version '^0.0.1'
+grep 'version = "0.0.1"' Cago.lock
+"$cli" update math --version '*'
+grep 'version = "2.0.0"' Cago.lock
+reject "$cli" update math --version '^3.0.0'
+reject "$cli" update math --version '~01.0.0'
+"$cli" compdb --locked
+grep 'clang++ .*src/main.cpp' compile_commands.json
+grep 'math.cpp' compile_commands.json
+"$cli" clangd --check=src/main.cpp --compile-commands-dir=.
+
+cd "$work"
+"$cli" new guard
+cd guard
+CAGO_OFFLINE=0 "$cli" add scope_exit --version '^1.0.0'
+cat > src/main.cpp <<'CPP'
+#include "scope_exit.hpp"
+
+int main() {
+  int count = 0;
+  {
+    cago::ScopeExit guard([&count] { ++count; });
+  }
+  return count - 1;
+}
+CPP
+"$cli" run --locked
