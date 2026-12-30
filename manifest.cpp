@@ -5,6 +5,7 @@
 #include <toml++/toml.h>
 #endif
 #include <filesystem>
+#include "quality.hpp"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -352,8 +353,8 @@ struct Resolver {
     static const set<string> units{".c", ".cpp", ".cc", ".cxx"};
     static const set<string> headers{".h", ".hpp", ".hxx", ".hh", ".inl"};
     static const regex suppression(R"(NOLINT|clang-format\s+off|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored)");
-    for (string kind : {"src", "include", "tests", "examples"}) {
-      if (library && (kind == "tests" || kind == "examples")) continue;
+    for (string kind : {"src", "include", "tests", "examples", "properties", "fuzz"}) {
+      if (library && kind != "src" && kind != "include") continue;
       Path dir = root / kind;
       require(!fs::is_symlink(dir), "symlink in sources");
       if (!fs::exists(dir)) continue;
@@ -597,6 +598,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc >= 2, "missing command");
   require(!fs::is_symlink("target"), "target symlink");
   string cmd(argv[1]);
+  if (cmd == "pbt" || cmd == "fuzz" || cmd == "mutate") return quality::run(argc, argv);
   if (cmd == "workspace") {
     workspace(argc, argv);
     return 0;
