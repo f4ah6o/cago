@@ -67,3 +67,26 @@ done
 readelf -d target/debug/image > "$work/dynamic"
 if grep -E 'NEEDED.*(libz\.|libpng|libsqlite)' "$work/dynamic"; then exit 1; fi
 "$cli" build --locked | grep 'no work to do'
+"$cli" add zlib
+"$cli" build --locked
+test "$(grep -c '^build .*libz.a: archive' target/debug/.objects/build.ninja)" = 1
+"$cli" remove zlib
+"$cli" build --locked
+grep 'name = "zlib"' Cago.lock
+grep -q 'clang .*src/main.c' compile_commands.json
+"$cli" clangd --check=src/main.c --compile-commands-dir=.
+cat > src/extra.cpp <<'CPP'
+#include <sqlite3.h>
+
+extern "C" int sqlite_version() { return sqlite3_libversion_number(); }
+CPP
+sed -i '/^int main(void)/i int sqlite_version(void);' src/main.c
+sed -i '/^int main(void)/a if (sqlite_version() != SQLITE_VERSION_NUMBER) return 6;' src/main.c
+"$cli" fmt
+"$cli" run --locked
+echo 'int unused(void) { int x; return 1; }' > src/invalid.c
+"$cli" fmt
+if "$cli" lint --locked; then exit 1; fi
+rm src/invalid.c
+printf 'corrupt' >> target/amalgamation/*/sqlite3.c
+if "$cli" build --locked; then exit 1; fi
