@@ -1,6 +1,6 @@
 # Cago
 
-An experimental Cargo-style CLI for single-executable C++ projects on Linux.
+An experimental Cargo-style CLI for single-executable C and C++ projects on Linux.
 Build with `bash build.sh` using MoonBit Native, GCC and libtomlplusplus-dev. Install the single executable
 `cago` on PATH. The manifest resolver is linked into the executable. Runtime tools include Ninja, Git, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
 See the CI workflow for the Ubuntu setup.
@@ -164,7 +164,7 @@ are host prerequisites. Set CAGO_OFFLINE=1 for cache-only operation.
 Run `cago compdb` to refresh compile_commands.json without compiling or
 linking. Native builds also refresh it. Cross builds write a separate
 database beside build.ninja under target/TRIPLE/PROFILE/.objects.
-The database substitutes clang++ for Zig's two-token driver, retaining
+The database substitutes clang or clang++ for Zig's two-token driver, retaining
 flags and project includes. System headers may differ from Zig libc++.
 Configure the editor's language server command as `cago clangd`.
 To verify, run `cago clangd --check=src/main.cpp --compile-commands-dir=.`.
@@ -217,8 +217,44 @@ Registry releases can set `headers = "include"` or `headers = "."` instead
 of subdir. Only trusted, pinned Git trees are supported. Header roots are
 recorded in the lockfile and passed via -isystem to Zig, clang-tidy and the
 editor. These external headers are never reformatted. Project code retains
-all quality checks. No upstream build scripts run. Recipes currently support
+all quality checks. No upstream build scripts run. Header-only recipes support
 one header directory and no compiled source files. Cago defines FMT_HEADER_ONLY
 for the fmt recipe and selects SPDLOG_FMT_EXTERNAL when both packages are
 present. Otherwise spdlog uses its bundled fmt. Run `bash recipes.sh` for
 the upstream integration suite.
+
+## Compiled C libraries
+
+Use the bundled index to install these packages. Each has one supported
+version. Add libpng alone to bring in zlib. Adding the same zlib directly
+does not create a second archive.
+
+| Package | Version | Static archive | Source |
+| --- | --- | --- | --- |
+| zlib | 1.3.1 | libz.a | madler/zlib |
+| libpng | 1.6.54 | libpng.a | pnggroup/libpng |
+| sqlite | 3.55.0 | libsqlite3.a | SQLite amalgamation |
+
+```sh
+cago new image
+cd image
+cago add libpng
+cago add sqlite
+cago build --locked
+```
+
+Use `#include <png.h>`, `#include <zlib.h>` and `#include <sqlite3.h>`.
+Replace src/main.cpp with src/main.c for a C entry point. The edition
+field still selects the C++ dialect. Cago compiles project .c files as
+C17 with Zig cc and enforces the same warning policy as for C++. Standalone .h files are checked as C in C-only projects and as C++ in mixed projects. Mixed projects use C linkage declarations
+for symbols shared across languages.
+
+The resolver records the libpng-to-zlib edge, Git pins and SQLite SHA3-256
+in Cago.lock. OpenSSL, unzip and cmp are required for the SQLite recipe.
+SQLite extension loading is disabled. Cago verifies the cached archive
+and compares extracted files with it before reuse. Git recipes compile
+selected upstream sources with GNU C17 flags and no upstream build scripts.
+The prebuilt libpng config is copied outside the checkout. The static
+archives are built by Zig ar per profile and target; system runtime
+libraries may still be dynamic. The recipe set is fixed in the executable.
+Linux native integration is covered by `bash static.sh`.

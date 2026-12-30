@@ -116,6 +116,9 @@ fn main {
     flags.push("-g")
   }
   if cmd == "test" { flags.push("-UNDEBUG") }
+  let vendors : Map[String, Array[String]] = Map([])
+  let includes : Array[String] = []
+  let pinned : Array[String] = []
   let files : Array[String] = []
   let roles : Array[String] = []
   for i in 1..<rows.length() {
@@ -123,9 +126,18 @@ fn main {
     let pair = rows[i].split(" ").map(s => s.to_owned()).collect()
     if pair[0] == "include" {
       flags.push("-I" + pair[1])
+    } else if pair[0] == "pinned" {
+      includes.push("-I" + pair[1])
+      pinned.push(pair[1])
     } else if pair[0] == "system" {
+      includes.push("-isystem")
+      includes.push(pair[1])
       flags.push("-isystem")
       flags.push(pair[1])
+    } else if pair[0] == "vendor" {
+      let name = pair[1]
+      if !vendors.contains(name) { vendors[name] = [] }
+      vendors[name].push(pair[2])
     } else if pair[0] == "define" {
       flags.push("-D" + pair[1])
     } else {
@@ -133,7 +145,7 @@ fn main {
       files.push(pair[1])
     }
   }
-  if files.is_empty() { stop("no C++ files") }
+  if files.is_empty() { stop("no C or C++ files") }
   prepare("build")
   let fmt = ["clang-format-18", "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
   if cmd == "fmt" && opt == "" { fmt.push("-i") } else {
@@ -143,11 +155,20 @@ fn main {
   for file in files { fmt.push(file) }
   run(fmt)
   if cmd == "fmt" { return }
+  let c_only = files.any(path => path.has_suffix(".c")) &&
+    !files.any(path => path.has_suffix(".cpp") || path.has_suffix(".cc") || path.has_suffix(".cxx"))
   for idx in 0..<files.length() {
     let file = files[idx]
-    let language = if roles[idx] == "header" { "-xc++-header" } else { "-xc++" }
+    let is_c = file.has_suffix(".c") || (c_only && file.has_suffix(".h"))
+    let language = if roles[idx] == "header" {
+      if is_c { "-xc-header" } else { "-xc++-header" }
+    } else if is_c { "-xc" } else { "-xc++" }
     let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
-    for flag in flags { tidy.push(flag) }
+    for flag in flags { tidy.push(if is_c && flag == flags[0] { "-std=c17" } else { flag }) }
+    for path in pinned {
+      tidy.push("-isystem")
+      tidy.push(path)
+    }
     run(tidy)
   }
   let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
@@ -156,6 +177,12 @@ fn main {
     flags.push("-target")
     flags.push(triple)
   }
+  for path in pinned { flags.push("-I" + path) }
+  let cflags = flags.copy()
+  cflags[0] = "-std=c17"
+  let cc = zig + " cc " + cflags.join(" ")
+  let vendor_cc = zig + " cc -std=gnu17 " + (if release { "-O3 -DNDEBUG " } else { "-O0 -g " }) +
+    (if triple == "" { "" } else { "-target " + triple + " " }) + includes.join(" ")
   let compiler = zig + " c++ " + flags.join(" ")
   let dir = out + (if cmd == "test" { "/.tests" } else { "/.objects" })
   run(["mkdir", "-p", dir])
@@ -165,6 +192,16 @@ fn main {
     "  command = " + compiler + " -MD -MF $out.d -c $in -o $out",
     "  depfile = $out.d",
     "  deps = gcc",
+    "rule c_compile",
+    "  command = " + cc + " -MD -MF $out.d -c $in -o $out",
+    "  depfile = $out.d",
+    "  deps = gcc",
+    "rule vendor",
+    "  command = " + vendor_cc + " $options -MD -MF $out.d -c $in -o $out",
+    "  depfile = $out.d",
+    "  deps = gcc",
+    "rule archive",
+    "  command = rm -f $out && " + zig + " ar rcs $out $in",
     "rule link",
     "  command = " + compiler + " $in -o $out",
   ]
@@ -175,7 +212,8 @@ fn main {
   for i in 0..<files.length() {
     if roles[i] == "header" { continue }
     let obj = dir + "/unit" + i.to_string() + ".o"
-    graph.push("build " + obj + ": compile " + files[i])
+    let rule = if files[i].has_suffix(".c") { "c_compile" } else { "compile" }
+    graph.push("build " + obj + ": " + rule + " " + files[i])
     targets.push(obj)
     match roles[i] {
       "src" => common.push(obj)
@@ -185,6 +223,26 @@ fn main {
     }
   }
   if targets.is_empty() { stop("no translation units") }
+  // Resolve consumers before providers for one-pass static linkers.
+  for name in ["libpng", "zlib", "sqlite"] {
+    guard vendors.get(name) is Some(sources) else { continue }
+    let objects : Array[String] = []
+    let options = match name {
+      "libpng" => "-DPNG_ARM_NEON_OPT=0 -DPNG_INTEL_SSE_OPT=0 -DPNG_POWERPC_VSX_OPT=0"
+      "zlib" => if triple == "x86_64-windows-gnu" { "" } else { "-DHAVE_UNISTD_H" }
+      _ => "-DSQLITE_OMIT_LOAD_EXTENSION"
+    }
+    for j in 0..<sources.length() {
+      let obj = dir + "/" + name + j.to_string() + ".o"
+      graph.push("build " + obj + ": vendor " + sources[j])
+      graph.push("  options = " + options)
+      objects.push(obj)
+    }
+    let archive = dir + "/" + (if name == "libpng" { "libpng" } else if name == "sqlite" { "libsqlite3" } else { "libz" }) + ".a"
+    graph.push("build " + archive + ": archive " + objects.join(" "))
+    common.push(archive)
+    targets.push(archive)
+  }
   let programs : Array[String] = []
   if cmd == "test" {
     if tests.is_empty() { stop("no tests found") }
