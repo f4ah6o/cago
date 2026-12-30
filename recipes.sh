@@ -24,11 +24,14 @@ cat > src/main.cpp <<'CPP'
 #include <spdlog/spdlog.h>
 
 int main() {
-  const nlohmann::json data = {{"answer", 42}};
-  const int value = data.at("answer").get<int>();
-  const auto message = fmt::format("answer={}", value);
-  spdlog::info("{}", message);
-  return value == 42 ? 0 : 1;
+  try {
+    const auto data = nlohmann::json::parse(R"({"answer":42})");
+    const auto message = fmt::format("answer={}", data.at("answer").get<int>());
+    spdlog::info("{}", message);
+    return message == "answer=42" ? 0 : 1;
+  } catch (...) {
+    return 1;
+  }
 }
 CPP
 "$cli" fmt

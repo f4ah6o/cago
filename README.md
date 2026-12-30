@@ -190,8 +190,14 @@ For example, after adding fmt, spdlog and nlohmann_json, put this in src/main.cp
 #include <spdlog/spdlog.h>
 
 int main() {
-  const auto data = nlohmann::json::parse(R"({"answer":42})");
-  spdlog::info("{}", fmt::format("answer={}", data.at("answer").get<int>()));
+  try {
+    const auto data = nlohmann::json::parse(R"({"answer":42})");
+    const auto message = fmt::format("answer={}", data.at("answer").get<int>());
+    spdlog::info("{}", message);
+    return message == "answer=42" ? 0 : 1;
+  } catch (...) {
+    return 1;
+  }
 }
 ```
 
