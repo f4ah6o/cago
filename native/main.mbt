@@ -81,7 +81,7 @@ fn main {
   let quality = ["pbt", "fuzz", "mutate"].contains(cmd)
   let testing = cmd == "test" || quality
   let suite = if cmd == "pbt" { "properties" } else if cmd == "fuzz" { "fuzz" } else { "tests" }
-  let runner = [tool, cmd]
+  let runner = [tool, "quality", cmd]
   if !quality && !["compdb", "fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
     stop("invalid command")
   }

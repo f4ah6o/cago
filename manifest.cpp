@@ -598,7 +598,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc >= 2, "missing command");
   require(!fs::is_symlink("target"), "target symlink");
   string cmd(argv[1]);
-  if (cmd == "pbt" || cmd == "fuzz" || cmd == "mutate") return quality::run(argc, argv);
+  if (cmd == "quality") return quality::run(argc - 1, argv + 1);
   if (cmd == "workspace") {
     workspace(argc, argv);
     return 0;
