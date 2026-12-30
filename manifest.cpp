@@ -121,6 +121,37 @@ struct Resolver {
   string edition;
   ostringstream lock, rows;
   bool writing;
+  map<string, string> headers;
+
+  void add_headers(const string &name, const Path &dest, const string &dir) {
+    require(dir == "." || regex_match(dir, regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")),
+            "invalid header directory");
+    Path root = dest;
+    for (const auto &part : Path(dir)) {
+      root /= part;
+      require(!fs::is_symlink(root) && fs::is_directory(root), "missing or unsafe header directory");
+    }
+    for (auto &file : fs::recursive_directory_iterator(root)) {
+      if (file.path() == dest / ".git") continue;
+      require(!file.is_symlink(), "symlink in header package");
+    }
+    auto location = fs::canonical(root);
+    require(packages.emplace(name, location).second || packages.at(name) == location,
+            "conflicting header dependency " + name);
+    require(headers.emplace(name, root.string()).second || headers.at(name) == root.string(),
+            "conflicting header directory");
+    lock << "headers = \"" << dir << "\"\n";
+  }
+
+  void emit_headers() {
+    for (const auto &item : headers) rows << "system " << item.second << "\n";
+    if (headers.count("fmt")) {
+      rows << "define FMT_HEADER_ONLY\n";
+      // Two fmt implementations in one translation unit can violate the ODR.
+      if (headers.count("spdlog")) rows << "define SPDLOG_FMT_EXTERNAL\n";
+    }
+  }
+
 
   void scan(Path root, bool library, bool external) {
     static const set<string> units{".cpp", ".cc", ".cxx"};
@@ -192,7 +223,9 @@ struct Resolver {
         lock << "path = \"" << path << "\"\n";
         visit(root / path, dep, boundary, external);
       } else {
-        size_t fields = 2;
+        bool header_only = spec->contains("headers");
+        size_t fields = header_only ? 3 : 2;
+        require(!header_only || !spec->contains("subdir"), "choose headers or subdir");
         string subdir = (*spec)["subdir"].value_or(string{});
         if (!subdir.empty()) {
           require(regex_match(subdir, regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")), "invalid Git subdirectory");
@@ -216,7 +249,11 @@ struct Resolver {
         require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
         checkout(url, rev, dest);
         lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
-        visit(dest / subdir, dep, fs::canonical(dest), true);
+        if (header_only) {
+          add_headers(dep, dest, (*spec)["headers"].value_or(string{}));
+        } else {
+          visit(dest / subdir, dep, fs::canonical(dest), true);
+        }
       }
     }
     active.erase(root);
@@ -289,7 +326,7 @@ toml::table lookup(string name, string version) {
   }
   parse_version(version);
   auto release = entry[version].as_table();
-  require(release && release->size() == (release->contains("subdir") ? 3u : 2u) && release->contains("git") && release->contains("rev"),
+  require(release && release->size() == ((release->contains("subdir") || release->contains("headers")) ? 3u : 2u) && release->contains("git") && release->contains("rev"),
           "missing registry release");
   auto spec = *release;
   spec.insert("version", version);
@@ -323,6 +360,10 @@ void edit(int argc, char **argv) {
     } else if (argc == 5 && flag == "--rev" && present) {
       spec.insert("git", (*deps)[name]["git"].value_or(string{}));
       spec.insert("rev", string(argv[4]));
+      for (const string field : {"headers", "subdir"}) {
+        if ((*deps)[name][field].is_string())
+          spec.insert(field, (*deps)[name][field].value_or(string{}));
+      }
     } else {
       require(argc == 3 || (argc == 5 && flag == "--version"), "invalid dependency arguments");
       if (present) require((*deps)[name]["version"].is_string(), "give an explicit path or Git revision");
@@ -381,6 +422,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
       write_file("Cago.lock.tmp", r.lock.str());
       fs::rename("Cago.lock.tmp", "Cago.lock");
     }
+    r.emit_headers();
     cout << r.rows.str();
   }
   return 0;

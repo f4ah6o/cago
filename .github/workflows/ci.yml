@@ -4,6 +4,10 @@ permissions:
   contents: read
 jobs:
   smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [smoke, recipes]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -16,4 +20,4 @@ jobs:
       - run: bash build.sh
       - run: CAGO_FORCE_TOOLS=1 ./cago setup
       - run: CAGO_OFFLINE=1 CAGO_FORCE_TOOLS=1 ./cago setup
-      - run: bash smoke.sh
+      - run: bash ${{ matrix.suite }}.sh
