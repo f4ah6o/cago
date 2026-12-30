@@ -116,7 +116,7 @@ fn main {
     flags.push("-g")
   }
   if cmd == "test" { flags.push("-UNDEBUG") }
-  let vendors : Map[String, Array[String]] = {}
+  let vendors : Map[String, Array[String]] = Map([])
   let includes : Array[String] = []
   let files : Array[String] = []
   let roles : Array[String] = []
@@ -151,10 +151,14 @@ fn main {
   for file in files { fmt.push(file) }
   run(fmt)
   if cmd == "fmt" { return }
+  let c_only = files.any(path => path.has_suffix(".c")) &&
+    !files.any(path => path.has_suffix(".cpp") || path.has_suffix(".cc") || path.has_suffix(".cxx"))
   for idx in 0..<files.length() {
     let file = files[idx]
-    let is_c = file.has_suffix(".c")
-    let language = if is_c { "-xc" } else if roles[idx] == "header" { "-xc++-header" } else { "-xc++" }
+    let is_c = file.has_suffix(".c") || (c_only && file.has_suffix(".h"))
+    let language = if roles[idx] == "header" {
+      if is_c { "-xc-header" } else { "-xc++-header" }
+    } else if is_c { "-xc" } else { "-xc++" }
     let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
     for flag in flags { tidy.push(if is_c && flag == flags[0] { "-std=c17" } else { flag }) }
     run(tidy)

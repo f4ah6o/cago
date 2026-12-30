@@ -246,8 +246,7 @@ cago build --locked
 Use `#include <png.h>`, `#include <zlib.h>` and `#include <sqlite3.h>`.
 Replace src/main.cpp with src/main.c for a C entry point. The edition
 field still selects the C++ dialect. Cago compiles project .c files as
-C17 with Zig cc and enforces the same warning policy as for C++. Standalone
-headers are checked as C++ headers. Mixed projects use C linkage declarations
+C17 with Zig cc and enforces the same warning policy as for C++. Standalone .h files are checked as C in C-only projects and as C++ in mixed projects. Mixed projects use C linkage declarations
 for symbols shared across languages.
 
 The resolver records the libpng-to-zlib edge, Git pins and SQLite SHA3-256

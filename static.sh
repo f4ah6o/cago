@@ -11,6 +11,14 @@ grep 'name = "zlib"' Cago.lock
 "$cli" add sqlite
 export CAGO_OFFLINE=1
 rm src/main.cpp
+mkdir -p include
+cat > include/c_only.h <<'C'
+#pragma once
+
+#ifndef __STDC_VERSION__
+#error Expected C header mode
+#endif
+C
 cat > src/main.c <<'C'
 #include <png.h>
 #include <sqlite3.h>
@@ -75,6 +83,7 @@ test "$(grep -c '^build .*libz.a: archive' target/debug/.objects/build.ninja)" =
 grep 'name = "zlib"' Cago.lock
 grep -q 'clang .*src/main.c' compile_commands.json
 "$cli" clangd --check=src/main.c --compile-commands-dir=.
+rm include/c_only.h
 cat > src/extra.cpp <<'CPP'
 #include <sqlite3.h>
 
