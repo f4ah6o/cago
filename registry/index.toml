@@ -1,0 +1,3 @@
+[scope_exit]
+latest = "1.0.0"
+"1.0.0" = { git = "https://github.com/f4ah6o/cago.git", rev = "5e2f645a13833e7f165a71144ec8bc8d53977303", subdir = "registry/scope_exit" }

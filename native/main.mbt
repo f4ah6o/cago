@@ -20,13 +20,36 @@ fn stop(reason : String) -> Unit {
 }
 
 
+#borrow(data)
+extern "C" fn set_tools(data : Bytes) -> Unit = "cago_tools"
+
+fn prepare(mode : String) -> Unit {
+  set_tools(@utf8.encode(invoke(["bash", "-c", tools_script(), "tools", mode], true)))
+}
+
 fn main {
   let argv = @env.args()
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
+    println("cago setup | clangd [ARGS] | compdb")
     println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA] | remove NAME | build/check/test/fmt/lint --workspace")
     println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
+    return
+  }
+  if cmd == "setup" || cmd == "clangd" {
+    prepare("setup")
+    if cmd == "setup" {
+      let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
+      run([zig, "version"])
+      for tool in ["clang-format-18", "clang-tidy-18", "clangd-18", "ninja"] {
+        run([tool, "--version"])
+      }
+    } else {
+      let args = ["clangd-18"]
+      for j in 2..<argv.length() { args.push(argv[j]) }
+      run(args)
+    }
     return
   }
   if cmd == "add" || cmd == "remove" || cmd == "update" {
@@ -54,7 +77,7 @@ fn main {
     run([tool, cmd, if cmd == "new" { argv[2] } else { "" }, ""])
     return
   }
-  if !["fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
+  if !["compdb", "fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
     stop("invalid command")
   }
   let mut opt = ""
@@ -106,6 +129,7 @@ fn main {
     }
   }
   if files.is_empty() { stop("no C++ files") }
+  prepare("build")
   let fmt = ["clang-format-18", "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
   if cmd == "fmt" && opt == "" { fmt.push("-i") } else {
     fmt.push("--dry-run")
@@ -114,8 +138,10 @@ fn main {
   for file in files { fmt.push(file) }
   run(fmt)
   if cmd == "fmt" { return }
-  for file in files {
-    let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", "-xc++"]
+  for idx in 0..<files.length() {
+    let file = files[idx]
+    let language = if roles[idx] == "header" { "-xc++-header" } else { "-xc++" }
+    let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
     for flag in flags { tidy.push(flag) }
     run(tidy)
   }
@@ -171,6 +197,8 @@ fn main {
   graph.push("default " + targets.join(" "))
   let path = dir + "/build.ninja"
   run([tool, "graph", path, graph.join("\n") + "\n"])
+  run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
+  if cmd == "compdb" { return }
   run(["ninja", "-f", path])
   if cmd == "run" || cmd == "test" {
     for exe in programs { run([exe]) }

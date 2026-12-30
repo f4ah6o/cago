@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <array>
 #include <vector>
 #include <regex>
 #include <set>
@@ -89,6 +90,31 @@ test -z "$dirty"
   require(waitpid(pid, &status, 0) == pid && status == 0, "cannot fetch or verify " + url);
 }
 
+using Version = array<unsigned long long, 3>;
+
+Version parse_version(const string &text) {
+  static const regex stable(R"((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))");
+  smatch parts;
+  require(regex_match(text, parts, stable), "expected stable X.Y.Z version: " + text);
+  return {stoull(parts[1]), stoull(parts[2]), stoull(parts[3])};
+}
+
+bool matches(const string &req, Version candidate) {
+  if (req == "*") return true;
+  if (req.empty()) return false;
+  if (req.front() != '^' && req.front() != '~') return candidate == parse_version(req);
+  auto floor = parse_version(req.substr(1));
+  if (candidate < floor || candidate[0] != floor[0]) return false;
+  if (req.front() == '~') return candidate[1] == floor[1];
+  if (floor[0]) return true;
+  if (floor[1]) return candidate[1] == floor[1];
+  return candidate == floor;
+}
+
+const char *public_index =
+#include "target/native/index.inc"
+;
+
 struct Resolver {
   map<string, Path> packages;
   set<Path> active;
@@ -166,17 +192,31 @@ struct Resolver {
         lock << "path = \"" << path << "\"\n";
         visit(root / path, dep, boundary, external);
       } else {
+        size_t fields = 2;
+        string subdir = (*spec)["subdir"].value_or(string{});
+        if (!subdir.empty()) {
+          require(regex_match(subdir, regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")), "invalid Git subdirectory");
+          lock << "subdir = \"" << subdir << "\"\n";
+          ++fields;
+        }
         if (spec->contains("version")) {
           auto version = (*spec)["version"].value_or(string{});
-          require(regex_match(version, regex("[0-9]+[.][0-9]+[.][0-9]+")), "invalid version");
+          auto parsed = parse_version(version);
           lock << "version = \"" << version << "\"\n";
+          ++fields;
+          if (spec->contains("requirement")) {
+            string req = (*spec)["requirement"].value_or(string{});
+            require(matches(req, parsed), "locked version outside requirement");
+            lock << "requirement = \"" << req << "\"\n";
+            ++fields;
+          }
         }
-        require(spec->size() == (spec->contains("version") ? 3u : 2u) && !url.empty() && !rev.empty(), "expected path or git + rev");
+        require(spec->size() == fields && !url.empty() && !rev.empty(), "expected path or git + rev");
         Path dest = Path("target/git") / (dep + "-" + rev);
         require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
         checkout(url, rev, dest);
         lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
-        visit(dest, dep, fs::canonical(dest), true);
+        visit(dest / subdir, dep, fs::canonical(dest), true);
       }
     }
     active.erase(root);
@@ -224,15 +264,36 @@ void workspace(int argc, char **argv) {
 
 toml::table lookup(string name, string version) {
   const char *file = getenv("CAGO_REGISTRY");
-  auto index = toml::parse_file(file ? file : "Cago.registry.toml");
+  auto index = file || fs::exists("Cago.registry.toml")
+                   ? toml::parse_file(file ? file : "Cago.registry.toml")
+                   : toml::parse(string_view(public_index));
   auto entry = index[name];
+  require(entry.is_table(), "unknown registry package: " + name);
+  string req;
   if (version.empty()) version = entry["latest"].value_or(string{});
-  require(regex_match(version, regex("[0-9]+[.][0-9]+[.][0-9]+")), "expected exact registry version");
+  else if (version == "*" || version.front() == '^' || version.front() == '~') {
+    req = version;
+    version.clear();
+    Version best{};
+    for (auto &&[key, node] : *entry.as_table()) {
+      if (!node.is_table()) continue;
+      string label(key.str());
+      if (label.find_first_of("-+") != string::npos) continue;
+      auto candidate = parse_version(label);
+      if (matches(req, candidate) && (version.empty() || candidate > best)) {
+        best = candidate;
+        version = label;
+      }
+    }
+    require(!version.empty(), "no matching release for " + req);
+  }
+  parse_version(version);
   auto release = entry[version].as_table();
-  require(release && release->size() == 2 && release->contains("git") && release->contains("rev"),
+  require(release && release->size() == (release->contains("subdir") ? 3u : 2u) && release->contains("git") && release->contains("rev"),
           "missing registry release");
   auto spec = *release;
   spec.insert("version", version);
+  if (!req.empty()) spec.insert("requirement", req);
   return spec;
 }
 
@@ -265,7 +326,8 @@ void edit(int argc, char **argv) {
     } else {
       require(argc == 3 || (argc == 5 && flag == "--version"), "invalid dependency arguments");
       if (present) require((*deps)[name]["version"].is_string(), "give an explicit path or Git revision");
-      spec = lookup(name, argc == 5 ? argv[4] : "");
+      string req = argc == 5 ? string(argv[4]) : (*deps)[name]["requirement"].value_or(string{});
+      spec = lookup(name, req);
     }
     spec.is_inline(true);
     deps->insert_or_assign(name, std::move(spec));

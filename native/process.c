@@ -29,6 +29,21 @@ moonbit_bytes_t cago_exec(int capture) {
   if (!pid) {
     if (out && dup2(fileno(out), 1) < 0) _exit(1);
     if (!strcmp(args[0], ":manifest")) exit(cago_manifest((int)count, args));
+    const char *root = getenv("CAGO_PRIVATE_TOOLS");
+    if (root && (!strcmp(args[0], "ninja") || !strncmp(args[0], "clang", 5))) {
+      char exe[8192], libs[8192];
+      snprintf(exe, sizeof(exe), "%s/usr/bin/%s", root, args[0]);
+#if defined(__aarch64__)
+      snprintf(libs, sizeof(libs), "%s/usr/lib/aarch64-linux-gnu", root);
+#else
+      snprintf(libs, sizeof(libs), "%s/usr/lib/x86_64-linux-gnu", root);
+#endif
+      if (setenv("LD_LIBRARY_PATH", libs, 1)) _exit(1);
+      args[0] = exe;
+      execv(exe, args);
+      perror(exe);
+      _exit(127);
+    }
     execvp(args[0], args);
     perror(args[0]);
     _exit(127);
@@ -50,3 +65,14 @@ moonbit_bytes_t cago_exec(int capture) {
   return data;
 }
 
+
+void cago_tools(moonbit_bytes_t bytes) {
+  size_t n = Moonbit_array_length(bytes);
+  if (n == 0) return;
+  if (n >= 4096) exit(1);
+  char root[4096];
+  memcpy(root, bytes, n);
+  root[n] = 0;
+  if (root[0] != '/' || strchr(root, ':')) exit(1);
+  if (setenv("CAGO_PRIVATE_TOOLS", root, 1)) exit(1);
+}
