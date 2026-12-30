@@ -1,3 +1,5 @@
 __pycache__/
 /target/
 _build/
+/cago
+/native/*_generated.mbt
