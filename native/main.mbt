@@ -195,7 +195,7 @@ fn main {
   graph.push("default " + targets.join(" "))
   let path = dir + "/build.ninja"
   run([tool, "graph", path, graph.join("\n") + "\n"])
-  run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple])
+  run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
   if cmd == "run" || cmd == "test" {

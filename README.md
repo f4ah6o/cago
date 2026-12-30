@@ -46,14 +46,14 @@ MoonBit Native owns the CLI, quality gates, Ninja graph and test execution.
 The linked C++17 resolver uses toml++ for manifest parsing, resolution and project scaffolding.
 Ninja uses compiler depfiles and timestamps. Lint and format checks still
 run on every invocation. Keep one build per profile at a time. Use simple
-ASCII paths without spaces. Registry lookups are local.
+ASCII paths without spaces. Registry lookups use local or bundled metadata.
 
 ## Zig
 
 Cago selects Zig 0.14.1 from PATH or downloads the official Linux x86_64
 or aarch64 archive on first compilation. SHA-256 is pinned in zig.sh from
 https://ziglang.org/download/index.json and checked before extraction to
-the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. LLVM and Ninja
+the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. On hosts other than Ubuntu 24.04, LLVM 18 and Ninja
 must already be installed.
 
 ## Git and lockfiles
@@ -107,7 +107,7 @@ latest = "1.0.0"
 Use `cago add math` for the designated latest release or
 `cago add math --version 1.0.0` for an exact version. Run `cago update math`
 to re-read latest. Both files pin the version, URL and commit. Builds need
-no registry access. Version ranges, publishing and hosted registry services
+no registry access. Publishing and hosted registry services
 are not implemented.
 
 ## Workspaces
@@ -125,3 +125,47 @@ Run `cago build --workspace`, `cago check --workspace --locked`,
 first failing command stops the run. Each member keeps its own target
 directory, lockfile and dependency boundary. Run dependency edits from
 the member directory. Duplicate or out-of-root members are rejected.
+
+## Public catalog and version selection
+
+The [public index](registry/index.toml) is bundled at build time. An explicit
+CAGO_REGISTRY file takes precedence over a project Cago.registry.toml, which
+in turn replaces the bundled index. Copy a newer trusted index to use it
+without rebuilding. Package contents come from HTTPS Git at a pinned commit.
+The optional subdir field selects a package within that checkout.
+
+```sh
+cago new demo
+cd demo
+cago add scope_exit --version '^1.0.0'
+cago build --locked
+```
+
+Include `scope_exit.hpp` and construct `cago::ScopeExit guard([] { /* cleanup */ });`
+with a nonthrowing callback. Call `guard.release()` to cancel cleanup.
+
+For stable X.Y.Z releases, caret selects the highest compatible version
+with the same leftmost nonzero component (including its prefix). For
+example, ^0.2.1 stops before 0.3.0 and ^0.0.1 permits only 0.0.1.
+Tilde stays in the same major and minor. A quoted '*' selects the highest
+stable version. Update retains these ranges. A bare exact selection pins
+the current resolution but a subsequent explicit update uses latest.
+Pre-release and build metadata are excluded. Resolution is per direct
+dependency. Conflicting transitive sources fail instead of backtracking.
+
+## Tools and editor support
+
+Run `cago setup` to prefetch Zig and check LLVM 18, clangd and Ninja.
+On Ubuntu 24.04, missing tools trigger an APT download into the user cache.
+Cago uses the system package lists and extracts debs without sudo. Refresh
+the package lists if stale. Git, Bash, curl, flock, tar, xz and coreutils
+are host prerequisites. Set CAGO_OFFLINE=1 for cache-only operation.
+
+Run `cago compdb` to refresh compile_commands.json without compiling or
+linking. Native builds also refresh it. Cross builds write a separate
+database beside build.ninja under target/TRIPLE/PROFILE/.objects.
+The database substitutes clang++ for Zig's two-token driver, retaining
+flags and project includes. System headers may differ from Zig libc++.
+Configure the editor's language server command as `cago clangd`.
+To verify, run `cago clangd --check=src/main.cpp --compile-commands-dir=.`.
+Cago preserves a pre-existing or manually edited root database. Move it aside before requesting a new database with cago compdb.

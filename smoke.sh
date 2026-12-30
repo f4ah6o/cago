@@ -176,3 +176,7 @@ int main() {
 }
 CPP
 "$cli" run --locked
+echo '[]' > compile_commands.json
+"$cli" build --locked
+reject "$cli" compdb --locked
+grep -Fx '[]' compile_commands.json
