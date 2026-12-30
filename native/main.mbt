@@ -116,6 +116,9 @@ fn main {
     flags.push("-g")
   }
   if cmd == "test" { flags.push("-UNDEBUG") }
+  let archives : Array[String] = []
+  let outputs : Map[String, String] = Map([])
+  let defines : Map[String, String] = Map([])
   let vendors : Map[String, Array[String]] = Map([])
   let includes : Array[String] = []
   let pinned : Array[String] = []
@@ -134,6 +137,13 @@ fn main {
       includes.push(pair[1])
       flags.push("-isystem")
       flags.push(pair[1])
+    } else if pair[0] == "archive" {
+      archives.push(pair[1])
+      outputs[pair[1]] = pair[2]
+    } else if pair[0] == "defines" || pair[0] == "unix_defines" {
+      if pair[0] == "defines" || triple != "x86_64-windows-gnu" {
+        defines[pair[1]] = defines.get(pair[1]).unwrap_or("") + " -D" + pair[2]
+      }
     } else if pair[0] == "vendor" {
       let name = pair[1]
       if !vendors.contains(name) { vendors[name] = [] }
@@ -224,21 +234,17 @@ fn main {
   }
   if targets.is_empty() { stop("no translation units") }
   // Resolve consumers before providers for one-pass static linkers.
-  for name in ["libpng", "zlib", "sqlite"] {
+  for name in archives {
     guard vendors.get(name) is Some(sources) else { continue }
     let objects : Array[String] = []
-    let options = match name {
-      "libpng" => "-DPNG_ARM_NEON_OPT=0 -DPNG_INTEL_SSE_OPT=0 -DPNG_POWERPC_VSX_OPT=0"
-      "zlib" => if triple == "x86_64-windows-gnu" { "" } else { "-DHAVE_UNISTD_H" }
-      _ => "-DSQLITE_OMIT_LOAD_EXTENSION"
-    }
+    let options = defines.get(name).unwrap_or("")
     for j in 0..<sources.length() {
-      let obj = dir + "/" + name + j.to_string() + ".o"
+      let obj = dir + "/" + name + "-" + j.to_string() + ".o"
       graph.push("build " + obj + ": vendor " + sources[j])
       graph.push("  options = " + options)
       objects.push(obj)
     }
-    let archive = dir + "/" + (if name == "libpng" { "libpng" } else if name == "sqlite" { "libsqlite3" } else { "libz" }) + ".a"
+    let archive = dir + "/" + outputs[name] + ".a"
     graph.push("build " + archive + ": archive " + objects.join(" "))
     common.push(archive)
     targets.push(archive)

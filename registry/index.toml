@@ -29,3 +29,23 @@ latest = "1.6.54"
 [sqlite]
 latest = "3.55.0"
 "3.55.0" = { recipe = "sqlite", archive = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip", sha3 = "d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214" }
+
+[recipes.zlib]
+output = "libz"
+sources = ["adler32.c", "compress.c", "crc32.c", "deflate.c", "gzclose.c", "gzlib.c", "gzread.c", "gzwrite.c", "infback.c", "inffast.c", "inflate.c", "inftrees.c", "trees.c", "uncompr.c", "zutil.c"]
+unix_defines = ["HAVE_UNISTD_H"]
+
+[recipes.libpng]
+output = "libpng"
+sources = ["png.c", "pngerror.c", "pngget.c", "pngmem.c", "pngpread.c", "pngread.c", "pngrio.c", "pngrtran.c", "pngrutil.c", "pngset.c", "pngtrans.c", "pngwio.c", "pngwrite.c", "pngwtran.c", "pngwutil.c"]
+defines = ["PNG_ARM_NEON_OPT=0", "PNG_INTEL_SSE_OPT=0", "PNG_POWERPC_VSX_OPT=0"]
+copy_header = "scripts/pnglibconf.h.prebuilt"
+header_name = "pnglibconf.h"
+dependencies = ["zlib"]
+
+[recipes.sqlite]
+output = "libsqlite3"
+sources = ["sqlite3.c"]
+defines = ["SQLITE_OMIT_LOAD_EXTENSION"]
+zip_root = "sqlite-amalgamation-3550000"
+zip_files = ["sqlite3.c", "sqlite3.h", "sqlite3ext.h"]
