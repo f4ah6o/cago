@@ -10,9 +10,8 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y clang-format-18 clang-tidy-18
-          python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install ziglang==0.14.1
-          echo "$("$RUNNER_TEMP/tools/bin/python" -c 'import ziglang, pathlib; print(pathlib.Path(ziglang.__file__).parent)')" >> "$GITHUB_PATH"
-      - run: |
-          zig version
-          bash smoke.sh
+          sudo apt-get install -y ninja-build
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - run: bash build.sh
+      - run: bash smoke.sh
