@@ -1,8 +1,8 @@
 # Cago
 
 An experimental Cargo-style CLI for single-executable C++ projects on Linux.
-Build with `bash build.sh` using MoonBit Native and a C compiler. Install the resulting executable
-`cago` on PATH alongside Ninja, Python 3.11+, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
+Build with `bash build.sh` using MoonBit Native, GCC and libtomlplusplus-dev. Install both executables
+`cago` and `cago-manifest` in the same directory on PATH. Runtime tools include Ninja, Git, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
 See the CI workflow for the Ubuntu setup.
 
 1. Run `cago new hello` and `cd hello`, or use `cago init` in an empty directory.
@@ -43,10 +43,10 @@ math = { path = "vendor/math" }
 ```
 
 MoonBit Native owns the CLI, quality gates, Ninja graph and test execution.
-Embedded Python handles TOML, file discovery and project scaffolding.
+The C++17 helper uses toml++ for manifest parsing, resolution and project scaffolding.
 Ninja uses compiler depfiles and timestamps. Lint and format checks still
 run on every invocation. Keep one build per profile at a time. Use simple
-ASCII paths without spaces. No registry, Git resolution or cross targets yet.
+ASCII paths without spaces. No registry resolution yet.
 
 ## Zig
 
@@ -55,3 +55,25 @@ or aarch64 archive on first compilation. SHA-256 is pinned in zig.sh from
 https://ziglang.org/download/index.json and checked before extraction to
 the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. LLVM and Ninja
 must already be installed.
+
+## Git and lockfiles
+
+In [dependencies], use `math = { git = "https://example.org/math.git", rev = "<full-40-hex-commit>" }`
+with a real repository and commit. Each library follows the same layout as a
+local library. Git sources are cached under target/git. Formatting skips
+writing them. Builds still enforce style and lint on those sources. Dirty
+checkouts fail verification. CAGO_OFFLINE=1 prevents fetching missing clones.
+
+Commit Cago.lock. It records dependency edges, paths, URLs and revisions.
+Local path contents are mutable. Use `cago build --locked` to reject a missing
+or changed lock. Without --locked, resolving the graph refreshes the file.
+The resolver may contact Git before comparing the lock. Use offline mode
+when network access must be disabled.
+
+## Cross compilation
+
+Run `cago build --release --target aarch64-linux-musl`. Artifacts go in
+target/TRIPLE/PROFILE. Also accepted are x86_64-linux-musl, aarch64-linux-gnu
+and x86_64-windows-gnu. Only the AArch64 musl artifact is inspected in CI.
+Lint uses host headers. Cross compilation is build-only. Run and test use
+the native host.

@@ -72,6 +72,7 @@ if [ ! -d "$3" ]; then
   git -C "$tmp" checkout -q --detach "$2"
   mv -T "$tmp" "$3"
 fi
+test -d "$3/.git" && test ! -L "$3/.git" || exit 1
 test "$(git -C "$3" config --get remote.origin.url)" = "$1"
 test "$(git -C "$3" rev-parse HEAD)" = "$2"
 dirty=$(git -C "$3" status --porcelain --ignored --untracked-files=all)
@@ -148,7 +149,7 @@ struct Resolver {
       return;
     }
     string inc = (root / "include").lexically_relative(fs::current_path()).string();
-    require(regex_match(inc, regex("[A-Za-z0-9_./-]+")), "unsupported include path");
+    require(inc.front() != '-' && regex_match(inc, regex("[A-Za-z0-9_./-]+")), "unsupported include path");
     rows << "include " << inc << "\n";
     scan(root, !expected.empty(), external);
     if (deps) for (auto &&[key, node] : *deps) {
@@ -191,6 +192,7 @@ int main(int argc, char **argv) try {
     r.writing = cmd == "fmt" && opt.empty();
     r.lock << "version = 1\n";
     r.visit(fs::current_path(), "", fs::current_path(), false);
+    require(!fs::is_symlink("Cago.lock"), "lockfile symlink");
     if (string(argv[3]) == "locked") {
       require(read_file("Cago.lock") == r.lock.str(), "stale Cago.lock");
     } else if (!fs::exists("Cago.lock") || read_file("Cago.lock") != r.lock.str()) {

@@ -57,3 +57,37 @@ reject "$cli" run --target aarch64-linux-musl
 readelf -h target/aarch64-linux-musl/debug/hello | grep AArch64
 printf '\n[dependencies]\nhello={path="../.."}\n' >> vendor/math/Cago.toml
 reject "$cli" check
+
+cd "$work"
+"$cli" new consumer
+cd consumer
+git init -q "$work/upstream"
+cp -r ../hello/vendor/math/{src,include} "$work/upstream"
+printf '[package]\nname="math"\nedition="c++20"\n' > "$work/upstream/Cago.toml"
+git -C "$work/upstream" add .
+git -C "$work/upstream" -c user.name=Test -c user.email=test@example.org commit -qm fixture
+rev=$(git -C "$work/upstream" rev-parse HEAD)
+printf '\n[dependencies]\nmath={git="https://example.org/math.git",rev="%s"}\n' "$rev" >> Cago.toml
+cp ../hello/src/main.cpp src/
+reject "$cli" build
+# Restrict the transport substitution to this fixture process.
+mkdir "$work/bin"
+export REAL_GIT=$(command -v git)
+export FIXTURE="$work/upstream"
+cat > "$work/bin/git" <<'SCRIPT'
+#!/bin/bash
+if [[ "$3" == fetch ]]; then
+  export GIT_ALLOW_PROTOCOL=file
+  exec "$REAL_GIT" -c "url.file://$FIXTURE.insteadOf=https://example.org/math.git" "$@"
+fi
+exec "$REAL_GIT" "$@"
+SCRIPT
+chmod +x "$work/bin/git"
+PATH="$work/bin:$PATH" CAGO_OFFLINE=0 "$cli" run
+grep "$rev" Cago.lock
+"$cli" run --locked
+echo '# stale' >> Cago.lock
+reject "$cli" check --locked
+"$cli" check
+echo '// dirty' >> "target/git/math-$rev/include/answer.hpp"
+reject "$cli" build --locked
