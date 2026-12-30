@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <vector>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -125,13 +126,13 @@ struct Resolver {
     }
   }
 
-  void visit(Path root, string expected, Path boundary, bool external) {
+  void visit(Path root, string expected, Path boundary, bool external, const toml::table *candidate = nullptr) {
     root = fs::canonical(root);
     auto relative = root.lexically_relative(boundary);
     require(!relative.empty() && *relative.begin() != "..", "dependency outside project");
     require(active.insert(root).second, "dependency cycle");
     require(!fs::is_symlink(root / "Cago.toml"), "manifest symlink");
-    auto doc = toml::parse_file((root / "Cago.toml").string());
+    auto doc = candidate ? *candidate : toml::parse_file((root / "Cago.toml").string());
     auto pkg = doc["package"].as_table();
     auto deps = doc["dependencies"].as_table();
     require(pkg && pkg->size() == 2 && doc.size() == (deps ? 2u : 1u), "invalid manifest fields");
@@ -165,7 +166,12 @@ struct Resolver {
         lock << "path = \"" << path << "\"\n";
         visit(root / path, dep, boundary, external);
       } else {
-        require(spec->size() == 2 && !url.empty() && !rev.empty(), "expected path or git + rev");
+        if (spec->contains("version")) {
+          auto version = (*spec)["version"].value_or(string{});
+          require(regex_match(version, regex("[0-9]+[.][0-9]+[.][0-9]+")), "invalid version");
+          lock << "version = \"" << version << "\"\n";
+        }
+        require(spec->size() == (spec->contains("version") ? 3u : 2u) && !url.empty() && !rev.empty(), "expected path or git + rev");
         Path dest = Path("target/git") / (dep + "-" + rev);
         require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
         checkout(url, rev, dest);
@@ -177,10 +183,123 @@ struct Resolver {
   }
 };
 
+void workspace(int argc, char **argv) {
+  require(argc >= 3, "missing workspace command");
+  string cmd(argv[2]);
+  require(cmd == "build" || cmd == "check" || cmd == "test" || cmd == "fmt" || cmd == "lint",
+          "unsupported workspace command");
+  auto doc = toml::parse_file("Cago.toml");
+  auto members = doc["workspace"]["members"].as_array();
+  require(members && !members->empty(), "missing workspace members");
+  set<Path> seen;
+  vector<Path> roots;
+  for (auto &item : *members) {
+    string path = item.value_or(string{});
+    require(regex_match(path, regex("[a-zA-Z0-9_./-]+")) && path[0] != '/', "invalid member");
+    Path root = fs::canonical(path);
+    auto rel = root.lexically_relative(fs::current_path());
+    require(!rel.empty() && rel != "." && *rel.begin() != ".." && seen.insert(root).second,
+            "invalid or duplicate workspace member");
+    require(!fs::is_symlink(root / "Cago.toml") && fs::is_regular_file(root / "Cago.toml"),
+            "missing member manifest");
+    roots.push_back(root);
+  }
+  for (int i = 3; i < argc; ++i)
+    require(string(argv[i]) != "--workspace", "duplicate --workspace");
+  for (auto &root : roots) {
+    cerr << "cago: " << root << "\n";
+    pid_t pid = fork();
+    require(pid >= 0, "fork failed");
+    if (!pid) {
+      if (chdir(root.c_str())) _exit(1);
+      execv("/proc/self/exe", argv + 1);
+      _exit(127);
+    }
+    int status;
+    require(waitpid(pid, &status, 0) == pid, "wait failed");
+    if (!WIFEXITED(status)) exit(128 + WTERMSIG(status));
+    if (WEXITSTATUS(status)) exit(WEXITSTATUS(status));
+  }
+}
+
+toml::table lookup(string name, string version) {
+  const char *file = getenv("CAGO_REGISTRY");
+  auto index = toml::parse_file(file ? file : "Cago.registry.toml");
+  auto entry = index[name];
+  if (version.empty()) version = entry["latest"].value_or(string{});
+  require(regex_match(version, regex("[0-9]+[.][0-9]+[.][0-9]+")), "expected exact registry version");
+  auto release = entry[version].as_table();
+  require(release && release->size() == 2 && release->contains("git") && release->contains("rev"),
+          "missing registry release");
+  auto spec = *release;
+  spec.insert("version", version);
+  return spec;
+}
+
+void edit(int argc, char **argv) {
+  require(argc >= 3, "expected package name");
+  string cmd(argv[1]), name(argv[2]);
+  validate(name);
+  require(!fs::is_symlink("Cago.toml") && !fs::is_symlink("Cago.lock"), "symlink in project metadata");
+  auto doc = toml::parse_file("Cago.toml");
+  if (!doc.contains("dependencies")) doc.insert("dependencies", toml::table{});
+  auto deps = doc["dependencies"].as_table();
+  require(deps, "invalid dependencies");
+  bool present = deps->contains(name);
+  if (cmd == "remove") {
+    require(argc == 3 && present, "expected an existing dependency");
+    deps->erase(name);
+    if (deps->empty()) doc.erase("dependencies");
+  } else {
+    require(present == (cmd == "update"), "use add for new packages and update for existing ones");
+    toml::table spec;
+    string flag = argc > 3 ? argv[3] : "";
+    if (argc == 5 && flag == "--path") {
+      spec.insert("path", string(argv[4]));
+    } else if (argc == 7 && flag == "--git" && string(argv[5]) == "--rev") {
+      spec.insert("git", string(argv[4]));
+      spec.insert("rev", string(argv[6]));
+    } else if (argc == 5 && flag == "--rev" && present) {
+      spec.insert("git", (*deps)[name]["git"].value_or(string{}));
+      spec.insert("rev", string(argv[4]));
+    } else {
+      require(argc == 3 || (argc == 5 && flag == "--version"), "invalid dependency arguments");
+      if (present) require((*deps)[name]["version"].is_string(), "give an explicit path or Git revision");
+      spec = lookup(name, argc == 5 ? argv[4] : "");
+    }
+    spec.is_inline(true);
+    deps->insert_or_assign(name, std::move(spec));
+  }
+  Resolver r;
+  r.writing = false;
+  r.lock << "version = 1\n";
+  r.visit(fs::current_path(), "", fs::current_path(), false, &doc);
+  ostringstream output;
+  output << doc << "\n";
+  // Stage both files only after resolving the proposed graph.
+  require(!fs::exists("Cago.toml.tmp") && !fs::exists("Cago.lock.tmp"), "pending metadata update");
+  require(!fs::exists("Cago.lock") || fs::is_regular_file("Cago.lock"), "invalid lockfile");
+  write_file("Cago.toml.tmp", output.str());
+  write_file("Cago.lock.tmp", r.lock.str());
+  fs::rename("Cago.toml.tmp", "Cago.toml");
+  fs::rename("Cago.lock.tmp", "Cago.lock");
+}
+
+
 extern "C" int cago_manifest(int argc, char **argv) try {
-  require(argc == 4, "invalid arguments");
-  string cmd(argv[1]), opt(argv[2]);
+  require(argc >= 2, "missing command");
   require(!fs::is_symlink("target"), "target symlink");
+  string cmd(argv[1]);
+  if (cmd == "workspace") {
+    workspace(argc, argv);
+    return 0;
+  }
+  if (cmd == "add" || cmd == "update" || cmd == "remove") {
+    edit(argc, argv);
+    return 0;
+  }
+  require(argc == 4, "invalid arguments");
+  string opt(argv[2]);
   if (cmd == "new") init(opt, true);
   else if (cmd == "init") init(fs::current_path().filename(), false);
   else if (cmd == "graph") {

@@ -25,7 +25,28 @@ fn main {
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
+    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA] | remove NAME | build/check/test/fmt/lint --workspace")
     println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
+    return
+  }
+  if cmd == "add" || cmd == "remove" || cmd == "update" {
+    let args = [tool]
+    for j in 1..<argv.length() { args.push(argv[j]) }
+    run(args)
+    return
+  }
+  if argv.contains("--workspace") {
+    let args = [tool, "workspace", cmd]
+    let mut seen = false
+    for j in 2..<argv.length() {
+      if argv[j] == "--workspace" {
+        if seen { stop("duplicate --workspace") }
+        seen = true
+      } else {
+        args.push(argv[j])
+      }
+    }
+    run(args)
     return
   }
   if cmd == "new" || cmd == "init" {

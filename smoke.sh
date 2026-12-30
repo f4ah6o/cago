@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cli="$(pwd)/cago"
+original="$(pwd)/cago"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+cp "$original" "$work/cago"
+cli="$work/cago"
 cd "$work"
 reject() {
     if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi
@@ -91,3 +93,43 @@ reject "$cli" check --locked
 "$cli" check
 echo '// dirty' >> "target/git/math-$rev/include/answer.hpp"
 reject "$cli" build --locked
+
+git -C "target/git/math-$rev" restore include/answer.hpp
+"$cli" remove math
+"$cli" add math --git https://example.org/math.git --rev "$rev"
+"$cli" run --locked
+"$cli" remove math
+cat > Cago.registry.toml <<INDEX
+[math]
+latest = "1.0.1"
+"1.0.0" = {git="https://example.org/math.git", rev="$rev"}
+"1.0.1" = {git="https://example.org/math.git", rev="$rev"}
+INDEX
+"$cli" add math --version 1.0.0
+grep 'version = "1.0.0"' Cago.lock
+"$cli" update math
+grep 'version = "1.0.1"' Cago.lock
+"$cli" run --locked
+sha256sum Cago.toml Cago.lock > "$work/expected"
+reject "$cli" add math
+reject "$cli" update math --version 9.9.9
+reject "$cli" update math --path missing
+sha256sum -c "$work/expected"
+"$cli" remove math
+cp -r "$work/upstream" math
+"$cli" add math --path math
+"$cli" run --locked
+
+cd "$work"
+"$cli" new second
+printf '[workspace]\nmembers=["consumer","second"]\n' > Cago.toml
+"$cli" build --workspace
+test -x consumer/target/debug/consumer
+test -x second/target/debug/second
+"$cli" check --workspace --locked
+echo 'int main(){return 0;}' > second/src/main.cpp
+reject "$cli" fmt --workspace --check
+"$cli" fmt --workspace
+"$cli" fmt --workspace --check
+printf '[workspace]\nmembers=["second","second"]\n' > Cago.toml
+reject "$cli" build --workspace
