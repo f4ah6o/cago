@@ -53,3 +53,15 @@ grep 'killed=0 survived=1' target/mutation.txt
 sha256sum -c "$work/expected"
 echo 'int main(void) { return 1; }' > tests/check.c
 reject "$cli" mutate
+grep 'baseline failed' target/mutation.txt
+cat > properties/example.c <<'C'
+#include <unistd.h>
+
+int main(void) {
+  sleep(3);
+  return 0;
+}
+C
+"$cli" fmt
+if "$cli" pbt --cases 1 --timeout 1 > "$work/timed" 2>&1; then exit 1; fi
+grep 'exit=124' "$work/timed"

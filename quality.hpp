@@ -177,8 +177,57 @@ void replace_all(string &s, const string &a, const string &b) {
   }
 }
 
+// A linear token walk avoids recursive regex matching on large strings and comments.
+vector<size_t> operators(const string &s, size_t limit) {
+  vector<size_t> result;
+  for (size_t i = 0; i + 1 < s.size() && result.size() < limit;) {
+    if (s.compare(i, 2, "//") == 0 || s[i] == '#') {
+      auto end = s.find('\n', i);
+      if (end == string::npos) break;
+      i = end + 1;
+      continue;
+    }
+    if (s.compare(i, 2, "/*") == 0) {
+      auto end = s.find("*/", i + 2);
+      if (end == string::npos) break;
+      i = end + 2;
+      continue;
+    }
+    if (s.compare(i, 2, "R\"") == 0) {
+      auto open = s.find('(', i + 2);
+      if (open == string::npos || open - i > 18) break;
+      auto closing = ")" + s.substr(i + 2, open - i - 2) + "\"";
+      auto end = s.find(closing, open + 1);
+      if (end == string::npos) break;
+      i = end + closing.size();
+      continue;
+    }
+    if (s[i] == 39 || s[i] == '"') {
+      char quote = s[i++];
+      while (i < s.size()) {
+        char ch = s[i++];
+        if (ch == quote) break;
+        if (ch == '\\' && i < s.size()) ++i;
+      }
+      continue;
+    }
+    auto op = s.substr(i, 2);
+    if (op == "==" || op == "!=" || op == "<=" || op == ">=" || op == "&&" || op == "||") {
+      result.push_back(i);
+      i += 2;
+    } else ++i;
+  }
+  return result;
+}
+
 int mutate(const vector<string> &tests, const Options &opt) {
-  for (auto &test : tests) check(trial(test, "", opt) == 0, "baseline test failed: " + test);
+  save("target/mutation.txt", "incomplete: baseline pending\n");
+  for (auto &test : tests) {
+    if (trial(test, "", opt) != 0) {
+      save("target/mutation.txt", "baseline failed: " + test + "\n");
+      return 1;
+    }
+  }
   string original = fs::path(tests.front()).parent_path().string();
   auto graph = load(original + "/build.ninja");
   Scratch tmp;
@@ -186,18 +235,16 @@ int mutate(const vector<string> &tests, const Options &opt) {
   unsigned count = 0, killed = 0, survived = 0, invalid = 0, timed = 0;
   ostringstream report;
   const regex unit(R"(: (?:compile|c_compile) (src/[A-Za-z0-9_./-]+)\n)");
-  const regex token(R"tok(//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|==|!=|<=|>=|&&|\|\|)tok");
   for (sregex_iterator u(graph.begin(), graph.end(), unit), end; u != end && count < opt.limit; ++u) {
     fs::path file = (*u)[1].str();
     if (file.stem() == "main") continue;
     auto source = load(file);
-    for (sregex_iterator t(source.begin(), source.end(), token); t != end && count < opt.limit; ++t) {
-      auto op = t->str();
-      if (op.size() != 2 || op[0] == '/' || op[0] == '"' || op[0] == 39) continue;
+    for (size_t pos : operators(source, opt.limit - count)) {
+      auto op = source.substr(pos, 2);
       string change = op == "==" ? "!=" : op == "!=" ? "==" : op == "<=" ? "<" :
                       op == ">=" ? ">" : op == "&&" ? "||" : "&&";
       auto mutated = source;
-      mutated.replace(t->position(), op.size(), change);
+      mutated.replace(pos, op.size(), change);
       auto dest = tmp.path / ("case" + to_string(count++) + file.extension().string());
       save(dest, mutated);
       auto plan = graph;
@@ -217,12 +264,13 @@ int mutate(const vector<string> &tests, const Options &opt) {
         }
         if (result == "survived") survived++;
       }
-      report << file.string() << ":" << 1 + std::count(source.begin(), source.begin() + t->position(), '\n')
+      report << file.string() << ":" << 1 + std::count(source.begin(), source.begin() + pos, '\n')
              << " " << op << " -> " << change << " " << result << "\n";
     }
   }
   report << "killed=" << killed << " survived=" << survived << " invalid=" << invalid
          << " timeout=" << timed << " total=" << count << "\n";
+  if (killed + survived) report << "score=" << (100.0 * killed / (killed + survived)) << "%\n";
   save("target/mutation.txt", report.str());
   cout << report.str();
   return count == 0 || survived || timed || invalid ? 1 : 0;
