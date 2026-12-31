@@ -12,7 +12,10 @@ jobs:
           export PATH="$HOME/.moon/bin:$PATH"
           sed -i '/^g++/,$d' build.sh
           bash build.sh || true
-          ls -l ~/.moon/lib ~/.moon/include
-          find ~/.moon -name '*.c' | head -40
-          moon build --target native --release --dry-run | tail -10
-          find _build -name '*.c' | tail -10
+          moon build --target native --release --dry-run | grep -E 'link-core|native.c' | cut -c1-500
+          moon build --target native --release || :
+          find _build -name '*.c'
+          nm ~/.moon/lib/libmoonbitrun.o | grep ' T ' | head -30
+          grep -nE 'main\(|init\(|_WIN32|ALLOCATOR|backtrace' ~/.moon/lib/runtime/runtime.c | head -40
+          head -35 ~/.moon/lib/runtime/env.c
+          tail -35 $(find _build -name native.c | head -1)
