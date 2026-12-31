@@ -17,8 +17,10 @@ reject "$cli" init
 "$cli" check
 "$cli" run | grep 'Hello, Cago!'
 "$cli" build --release
+"$cli" test
+rm tests/example.cpp
 reject "$cli" test
-mkdir tests
+mkdir -p tests
 echo 'int main(){return 0;}' > tests/pass.cpp
 reject "$cli" build
 "$cli" fmt

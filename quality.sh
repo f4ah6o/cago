@@ -9,7 +9,8 @@ reject() {
 }
 "$cli" new trial
 cd trial
-mkdir properties fuzz corpus tests
+rm tests/example.cpp
+mkdir -p properties fuzz corpus tests
 cat > properties/example.c <<'C'
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,7 +1,7 @@
 # Cago
 
 An experimental Cargo-style CLI for single-executable C and C++ projects on Linux.
-Build with `bash build.sh` using MoonBit Native, GCC and libtomlplusplus-dev. Install the single executable
+Build with `bash build.sh` using MoonBit Native, GCC, Git and libtomlplusplus-dev. The first build fetches the pinned doctest header and its MIT license. Install the single executable
 `cago` on PATH. The manifest resolver is linked into the executable. Runtime tools include Ninja, Git, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
 See the CI workflow for the Ubuntu setup.
 
@@ -10,14 +10,74 @@ See the CI workflow for the Ubuntu setup.
    Put public headers in include. Select c++17, c++20 or c++23 in Cago.toml.
 3. Run `cago fmt` to apply the fixed LLVM style (100 columns).
 4. Run `cago check`, then `cago run` or `cago build --release`.
-5. Add standalone test programs under tests and run `cago test`.
+5. Run `cago test`. New packages include tests/example.cpp. Existing standalone tests still work.
    Each test links all src units except those named main. Assertions stay
    enabled for test binaries. An empty test suite fails.
+
+## Tests without a build script
+
+1. Run `cago new hello`, then `cd hello` and `cago test`.
+2. Put a file like this in tests/math.cpp. No main, dependency edit or separate test config is needed.
+
+```cpp
+#include <cago/test.hpp>
+
+TEST_CASE("addition") { CHECK(1 + 2 == 3); }
+```
+
+3. Run `cago verify` for build, tests, and the properties/ and fuzz/ suites if present.
+   Mutation testing and benchmarks are separate opt-in commands.
+
+Each test source builds a separate executable. Include a single entry-point
+header directly in each C++ source. The CLI embeds doctest 2.4.11.
+Use `<cago/mock.hpp>` for doctest plus trompeloeil, `<cago/catch.hpp>`
+for Catch2 v2, or `<cago/gtest.hpp>` for GoogleTest and GoogleMock.
+Use a framework’s own assertion syntax. Parenthesize relational expressions in Catch2 assertions, e.g. `REQUIRE((a < b))`, to avoid a chained comparison after macro expansion. Raw C/C++ files with their own
+main remain supported. Test commands check the selected suite with strict
+diagnostics. Ordinary builds check formatting across suites and defer
+framework translation units to their suite. Test wrappers and frameworks
+are absent from the product link.
+
+| Command | Output or behavior |
+| --- | --- |
+| `cago test` | Per-executable results in target/reports/results.json and target/reports/junit.xml |
+| `cago test --coverage` | LLVM source coverage in target/reports/coverage.txt and coverage.lcov |
+| `cago test --sanitize` | AddressSanitizer and UndefinedBehaviorSanitizer with recovery disabled |
+| `cago bench --release` | nanobench executables in benches/ |
+| `cago pbt --rapidcheck --seed 7 --cases 100` | RapidCheck properties in properties/ |
+| `cago fuzz --libfuzzer --seed 7 --cases 1000` | libFuzzer callback in fuzz/ with sanitizers and persistent inputs in target/libfuzzer/ |
+
+For a benchmark, put this in benches/run.cpp.
+
+```cpp
+#include <cago/bench.hpp>
+
+void benchmark(ankerl::nanobench::Bench &bench) {
+  bench.run("integer", [] { ankerl::nanobench::doNotOptimizeAway(42); });
+}
+```
+
+For RapidCheck, put this in properties/check.cpp.
+
+```cpp
+#include <cago/property.hpp>
+
+CAGO_PROPERTY("identity", [](int x) { RC_ASSERT(x + 0 == x); })
+```
+
+Use the standard LLVMFuzzerTestOneInput signature for a libFuzzer harness.
+Cago recognizes the property header and the libFuzzer callback automatically. Use a single backend per suite. The default stdin-based runners remain available.
+Optional header frameworks are fetched at pinned Git commits. GoogleTest,
+RapidCheck, libFuzzer, coverage and sanitizer profiles use host Clang 18
+and packages downloaded from the Ubuntu 24.04 APT index into target/testkit.
+These optional packages follow the host package index and are outside
+Cago.lock. Set CAGO_OFFLINE=1 after provisioning. The default compiler
+for ordinary builds remains Zig. Only run trusted projects.
 
 ## Quality policy
 
 Every build, run and test requires a clean `fmt --check`, clang-tidy
-and Zig compilation checks. No skip option. Missing tools fail the command.
+and compilation checks. No skip option. Missing tools fail the command.
 Formatting never rewrites files during a build. Lint treats diagnostics
 as errors, including analyzer, bugprone, performance and use-nullptr
 checks. Compiler flags include -Werror, -Wconversion and -Wshadow.

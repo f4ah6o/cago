@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [smoke, recipes, static, quality]
+        suite: [smoke, recipes, static, quality, unit, cpp, advanced]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -20,4 +20,8 @@ jobs:
       - run: bash build.sh
       - run: CAGO_FORCE_TOOLS=1 ./cago setup
       - run: CAGO_OFFLINE=1 CAGO_FORCE_TOOLS=1 ./cago setup
-      - run: bash ${{ matrix.suite }}.sh
+      - run: |
+          case "${{ matrix.suite }}" in
+            unit|cpp|advanced) bash integration.sh "${{ matrix.suite }}" ;;
+            *) bash "${{ matrix.suite }}.sh" ;;
+          esac

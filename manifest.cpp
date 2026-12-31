@@ -54,6 +54,10 @@ void init(string name, bool create) {
   fs::create_directory("src");
   write_file("Cago.toml", "[package]\nname = \"" + name + "\"\nedition = \"c++20\"\n");
   write_file("src/main.cpp", "#include <cstdio>\n\nint main() { std::puts(\"Hello, Cago!\"); }\n");
+  if (create) {
+    fs::create_directory("tests");
+    write_file("tests/example.cpp", "#include <cago/test.hpp>\n\nTEST_CASE(\"addition\") { CHECK(1 + 2 == 3); }\n");
+  }
   if (!fs::exists(".gitignore")) write_file(".gitignore", "/target/\n");
 }
 
@@ -91,6 +95,7 @@ test -z "$dirty"
   require(waitpid(pid, &status, 0) == pid && status == 0, "cannot fetch or verify " + url);
 }
 
+#include "testkit.hpp"
 using Version = array<unsigned long long, 3>;
 
 Version parse_version(const string &text) {
@@ -163,6 +168,8 @@ struct Resolver {
   string edition;
   ostringstream lock, rows;
   bool writing;
+  string suite;
+  set<string> kits;
   map<string, string> header_roots;
 
   set<string> compiled;
@@ -353,7 +360,7 @@ struct Resolver {
     static const set<string> units{".c", ".cpp", ".cc", ".cxx"};
     static const set<string> headers{".h", ".hpp", ".hxx", ".hh", ".inl"};
     static const regex suppression(R"(NOLINT|clang-format\s+off|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored)");
-    for (string kind : {"src", "include", "tests", "examples", "properties", "fuzz"}) {
+    for (string kind : {"src", "include", "tests", "examples", "properties", "fuzz", "benches"}) {
       if (library && kind != "src" && kind != "include") continue;
       Path dir = root / kind;
       require(!fs::is_symlink(dir), "symlink in sources");
@@ -368,8 +375,21 @@ struct Resolver {
         if (!units.count(ext) && !headers.count(ext)) continue;
         string path = file.lexically_relative(fs::current_path()).string();
         require(regex_match(path, regex("[A-Za-z0-9_./-]+")), "unsupported path");
-        require(!regex_search(read_file(file), suppression), "inline suppression forbidden: " + path);
+        auto source = read_file(file);
+        require(!regex_search(source, suppression), "inline suppression forbidden: " + path);
         string role = headers.count(ext) ? "header" : kind;
+        if (kind == "tests" || kind == "properties" || kind == "benches" || kind == "fuzz") {
+          static const regex wrapper(R"re(#\s*include\s*[<"]cago/(test|mock|catch|bench|gtest|property)\.hpp[>"])re");
+          smatch hit;
+          bool wrapped = regex_search(source, hit, wrapper);
+          bool callback = kind == "fuzz" && source.find("LLVMFuzzerTestOneInput") != string::npos;
+          if (kind == suite) {
+            if (callback) kits.insert("libfuzzer");
+            if (wrapped && kits.insert(hit[1].str()).second) prepare_kit(hit[1].str());
+          } else if (wrapped || callback || kind == "benches") {
+            role = "deferred";
+          }
+        }
         if (role == "src" && file.stem() == "main") {
           require(!library, "library has a main entry");
           role = "main";
@@ -617,6 +637,8 @@ extern "C" int cago_manifest(int argc, char **argv) try {
     write_file(opt, argv[3]);
   } else {
     Resolver r;
+    r.suite = cmd == "bench" ? "benches" : cmd == "pbt" ? "properties" :
+              cmd == "fuzz" ? "fuzz" : (cmd == "test" || cmd == "mutate") ? "tests" : "";
     r.writing = cmd == "fmt" && opt.empty();
     r.lock << "version = 1\n";
     r.visit(fs::current_path(), "", fs::current_path(), false);
@@ -631,6 +653,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
     r.emit_headers();
     for (auto it = r.link_order.rbegin(); it != r.link_order.rend(); ++it) r.rows << "archive " << *it << "\n";
     cout << r.rows.str();
+    for (auto &kit : r.kits) cout << "kit " << kit << "\n";
   }
   return 0;
 } catch (const exception &e) {
