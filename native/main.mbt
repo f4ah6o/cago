@@ -29,8 +29,18 @@ fn prepare(mode : String) -> Unit {
 
 extern "C" fn self_path() -> Bytes = "cago_self"
 
+extern "C" fn windows_argc() -> Int = "cago_windows_argc"
+
+extern "C" fn windows_arg(index : Int) -> Bytes = "cago_windows_arg"
+
 fn main {
-  let argv = @env.args()
+  let argc = windows_argc()
+  let windows = argc > 0
+  let argv = if windows {
+    let args : Array[String] = []
+    for i in 0..<argc { args.push(try! @utf8.decode(windows_arg(i))) }
+    args
+  } else { @env.args() }
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
@@ -139,7 +149,6 @@ fn main {
   if triple != "" && (profile == "coverage" || profile == "sanitize") {
     stop("instrumentation requires native tests")
   }
-  let windows = invoke(["bash", "-c", "case $(uname) in MINGW*|MSYS*) echo yes;; esac"], true).trim() == "yes"
   let win_target = triple.has_suffix("-windows-gnu") || (windows && triple == "")
   let helper = [tool, cmd, if profile == "rapid" { "rapid" } else { opt }, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()

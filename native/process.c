@@ -4,6 +4,7 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <shellapi.h>
 extern int cago_win_run(int, char **, char **);
 #else
 #include <unistd.h>
@@ -126,4 +127,36 @@ moonbit_bytes_t cago_self(void) {
   moonbit_bytes_t data = moonbit_make_bytes(n, 0);
   memcpy(data, path, n);
   return data;
+}
+
+// The Linux-generated core expects byte strings. Windows passes UTF-16 argv.
+#ifdef _WIN32
+static LPWSTR *win_args;
+static int win_count;
+#endif
+
+int cago_windows_argc(void) {
+#ifdef _WIN32
+  win_args = CommandLineToArgvW(GetCommandLineW(), &win_count);
+  if (!win_args) exit(1);
+  return win_count;
+#else
+  return 0;
+#endif
+}
+
+moonbit_bytes_t cago_windows_arg(int index) {
+#ifdef _WIN32
+  LPWSTR arg = win_args[index];
+  int length = (int)wcslen(arg);
+  int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, arg, length, NULL, 0, NULL, NULL);
+  if (length && !n) exit(1);
+  moonbit_bytes_t data = moonbit_make_bytes(n, 0);
+  if (n && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, arg, length, (char *)data, n, NULL, NULL) != n) exit(1);
+  if (index + 1 == win_count) LocalFree(win_args);
+  return data;
+#else
+  (void)index;
+  exit(1);
+#endif
 }
