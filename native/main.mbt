@@ -300,6 +300,8 @@ fn main {
   let cflags = flags.copy()
   cflags[0] = "-std=c17"
   let prefix = "env LD_LIBRARY_PATH=target/testkit/host/usr/lib/$$(uname -m)-linux-gnu target/testkit/host/usr/bin/"
+  if host && sdk != "" { run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "sdk", sdk]) }
+  let sysroot = if host && sdk != "" { " -isysroot '" + sdk + "'" } else { "" }
   let host_cc = if llvm == "" { prefix + "clang-18" } else { llvm + "/clang" }
   let host_cpp = if llvm == "" { prefix + "clang++-18" } else { llvm + "/clang++" }
   let instrument = match profile {
@@ -308,10 +310,10 @@ fn main {
     "libfuzzer" => " -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all "
     _ => " "
   }
-  let cc = (if host { host_cc } else { zig + " cc" }) + instrument + cflags.join(" ")
+  let cc = (if host { host_cc + sysroot } else { zig + " cc" }) + instrument + cflags.join(" ")
   let vendor_cc = zig + " cc -std=gnu17 " + (if release { "-O3 -DNDEBUG " } else { "-O0 -g " }) +
     (if triple == "" { "" } else { "-target " + triple + " " }) + includes.join(" ")
-  let compiler = (if host { host_cpp } else { zig + " c++" }) + instrument + flags.join(" ")
+  let compiler = (if host { host_cpp + sysroot } else { zig + " c++" }) + instrument + flags.join(" ")
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
@@ -339,7 +341,7 @@ fn main {
   ]
   let common : Array[String] = []
   if !kitsources.is_empty() {
-    let driver = if host { host_cpp } else { zig + " c++" + (if triple == "" { "" } else { " -target " + triple }) }
+    let driver = if host { host_cpp + sysroot } else { zig + " c++" + (if triple == "" { "" } else { " -target " + triple }) }
     graph.push("pool framework_jobs")
     graph.push("  depth = 2")
     graph.push("rule framework")
