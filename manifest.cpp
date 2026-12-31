@@ -11,6 +11,8 @@
 #include <map>
 #include <array>
 #include <vector>
+#include <cerrno>
+#include <cstdio>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -842,11 +844,290 @@ int tidy_unit(int argc, char **argv) {
   return 0;
 }
 
+int run_tool_capture(vector<string> cmd, bool private_tool, string &out) {
+#ifdef _WIN32
+  (void)private_tool;
+  return win::run(cmd, &out);
+#else
+  int fds[2];
+  require(pipe(fds) == 0, "pipe failed");
+  pid_t pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    throw runtime_error("fork failed");
+  }
+  if (!pid) {
+    close(fds[0]);
+    if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(126);
+    close(fds[1]);
+    if (private_tool) {
+      if (const char *root = getenv("CAGO_PRIVATE_TOOLS"); root && *root) {
+        cmd[0] = string(root) + "/usr/bin/" + cmd[0];
+#if defined(__aarch64__)
+        string libs = string(root) + "/usr/lib/aarch64-linux-gnu";
+#else
+        string libs = string(root) + "/usr/lib/x86_64-linux-gnu";
+#endif
+        if (setenv("LD_LIBRARY_PATH", libs.c_str(), 1)) _exit(126);
+      }
+    }
+    vector<char *> av;
+    for (auto &a : cmd) av.push_back(a.data());
+    av.push_back(nullptr);
+    execvp(av[0], av.data());
+    perror(av[0]);
+    _exit(127);
+  }
+  close(fds[1]);
+  out.clear();
+  char buf[8192];
+  for (;;) {
+    ssize_t n = read(fds[0], buf, sizeof(buf));
+    if (n > 0) out.append(buf, static_cast<size_t>(n));
+    else if (n == 0) break;
+    else if (errno != EINTR) {
+      close(fds[0]);
+      int ignored;
+      while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+      throw runtime_error("read failed");
+    }
+  }
+  close(fds[0]);
+  int status;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno == EINTR) continue;
+    throw runtime_error("wait failed");
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+#endif
+}
+
+static string json_escape(const string &s) {
+  string out;
+  for (unsigned char c : s) {
+    if (c == '\\') out += "\\\\";
+    else if (c == '"') out += "\\\"";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') out += "\\r";
+    else if (c == '\t') out += "\\t";
+    else if (c < 0x20) {
+      char buf[7];
+      snprintf(buf, sizeof(buf), "\\u%04x", c);
+      out += buf;
+    } else out += static_cast<char>(c);
+  }
+  return out;
+}
+
+static string xml_escape(const string &s) {
+  string out;
+  for (char c : s) {
+    if (c == '&') out += "&amp;";
+    else if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
+    else if (c == '"') out += "&quot;";
+    else if (c == '\'') out += "&apos;";
+    else out += c;
+  }
+  return out;
+}
+
+static string rewrite_compdb(const string &db) {
+  string out;
+  out.reserve(db.size());
+  size_t pos = 0;
+  const string key = "\"command\":";
+  while (pos < db.size()) {
+    size_t hit = db.find(key, pos);
+    if (hit == string::npos) {
+      out.append(db, pos, string::npos);
+      break;
+    }
+    size_t p = hit + key.size();
+    while (p < db.size() && db[p] == ' ') ++p;
+    if (p >= db.size() || db[p] != '"') {
+      out.append(db, pos, p - pos);
+      pos = p;
+      continue;
+    }
+    ++p;
+    out.append(db, pos, p - pos);
+    size_t tok_end = p;
+    while (tok_end < db.size() && db[tok_end] != ' ' && db[tok_end] != '"') ++tok_end;
+    if (tok_end > p && db.compare(tok_end, 5, " c++ ") == 0) {
+      out += "clang++ ";
+      pos = tok_end + 5;
+    } else if (tok_end > p && db.compare(tok_end, 4, " cc ") == 0) {
+      out += "clang ";
+      pos = tok_end + 4;
+    } else {
+      pos = p;
+    }
+  }
+  return out;
+}
+
+static int common_task(int argc, char **argv) {
+  require(argc >= 2, "missing task operation");
+  string op(argv[1]);
+  if (op == "path") {
+    require(argc == 3, "invalid path arguments");
+    require(regex_match(string(argv[2]), regex("([A-Za-z]:/)?[a-zA-Z0-9_./+-]+")),
+            "unsupported Zig path");
+    return 0;
+  }
+  if (op == "sdk") {
+    require(argc == 3, "invalid sdk arguments");
+    require(regex_match(string(argv[2]), regex("[a-zA-Z0-9_./+-]+")), "unsupported SDK path");
+    return 0;
+  }
+  if (op == "mkdir") {
+    require(argc == 3, "invalid mkdir arguments");
+    Path p(argv[2]), walk;
+    for (const auto &part : p) {
+      walk /= part;
+      require(fs::symlink_status(walk).type() != fs::file_type::symlink, "refusing symlink");
+    }
+    fs::create_directories(p);
+    return 0;
+  }
+  if (op == "validate") {
+    require(argc == 4, "invalid validate arguments");
+    for (int i : {2, 3}) {
+      string s(argv[i]);
+      require(regex_match(s, regex("[0-9]{1,10}")) && stoull(s) > 0 &&
+                  stoull(s) <= (i == 2 ? 10000ULL : 4294967295ULL),
+              "invalid cases or seed");
+    }
+    return 0;
+  }
+  if (op == "verify") {
+    for (string sub : {"build", "test", "pbt", "fuzz"}) {
+      if ((sub == "pbt" && !fs::is_directory("properties")) ||
+          (sub == "fuzz" && !fs::is_directory("fuzz")))
+        continue;
+      vector<string> child{cago_path(), sub};
+      for (int i = 2; i < argc; ++i) child.emplace_back(argv[i]);
+      if (int rc = run_tool(child, false)) return rc;
+    }
+    return 0;
+  }
+  if (op == "rapid") {
+    require(argc >= 4, "invalid rapid arguments");
+    string params = "seed=" + string(argv[2]) + " max_success=" + string(argv[3]);
+#ifdef _WIN32
+    require(SetEnvironmentVariableW(L"RC_PARAMS", win::wide(params).c_str()),
+            "cannot set RC_PARAMS");
+#else
+    require(setenv("RC_PARAMS", params.c_str(), 1) == 0, "cannot set RC_PARAMS");
+#endif
+    for (int i = 4; i < argc; ++i) {
+      if (int rc = run_tool({argv[i]}, false)) return rc;
+    }
+    return 0;
+  }
+  if (op == "db") {
+    require(argc == 6, "invalid db arguments");
+    string db;
+    if (int rc = run_tool_capture(
+            {"ninja", "-f", argv[2], "-t", "compdb", "compile", "c_compile", "vendor"}, true, db))
+      return rc;
+    db = rewrite_compdb(db);
+    bool local = string(argv[4]).empty();
+    Path base = local ? Path(".") : Path(argv[3]);
+    Path dest = base / "compile_commands.json";
+    Path stamp = "target/.cago-compdb-copy";
+    auto dest_st = fs::symlink_status(dest);
+    if (local && dest_st.type() != fs::file_type::not_found) {
+      auto stamp_st = fs::symlink_status(stamp);
+      bool managed = dest_st.type() == fs::file_type::regular &&
+                     stamp_st.type() == fs::file_type::regular &&
+                     read_file(dest) == read_file(stamp);
+      if (!managed) {
+        cerr << "cago: preserving unmanaged compile_commands.json\n";
+        return string(argv[5]) == "compdb" ? 1 : 0;
+      }
+    }
+    require(dest_st.type() != fs::file_type::directory &&
+                dest_st.type() != fs::file_type::symlink,
+            "invalid compile_commands.json");
+    if (local) {
+      require(fs::symlink_status(stamp).type() != fs::file_type::symlink, "compdb stamp symlink");
+      Path stamp_tmp = "target/.cago-compdb-copy.tmp";
+      write_file(stamp_tmp, db);
+      fs::rename(stamp_tmp, stamp);
+    }
+    Path dest_tmp = base / ".compile_commands.json.tmp";
+    write_file(dest_tmp, db);
+    fs::rename(dest_tmp, dest);
+    return 0;
+  }
+  if (op == "report") {
+    require(argc >= 3 && (argc - 3) % 2 == 0, "invalid report arguments");
+    string profile(argv[2]);
+    require(fs::symlink_status("target/reports").type() != fs::file_type::symlink,
+            "report symlink");
+    fs::create_directories("target/reports");
+    bool coverage = (profile == "coverage");
+    Path prof_dir = "target/reports/.profraw";
+    if (coverage) {
+      auto pst = fs::symlink_status(prof_dir);
+      require(pst.type() != fs::file_type::symlink, "profraw symlink");
+      if (pst.type() != fs::file_type::not_found) fs::remove_all(prof_dir);
+      fs::create_directories(prof_dir);
+    }
+    ostringstream json, cases, xml;
+    int status = 0, failures = 0;
+    size_t total = static_cast<size_t>((argc - 3) / 2);
+    json << "[";
+    for (int i = 3; i + 1 < argc; i += 2) {
+      string exe(argv[i]), src(argv[i + 1]);
+#ifndef _WIN32
+      if (coverage) {
+        string pf = (prof_dir / ("t" + to_string((i - 3) / 2) + "-%p.profraw")).generic_string();
+        require(setenv("LLVM_PROFILE_FILE", pf.c_str(), 1) == 0, "cannot set LLVM_PROFILE_FILE");
+      }
+#endif
+      int rc = run_tool({exe}, false);
+      json << (i == 3 ? "" : ",") << "{\"executable\":\"" << json_escape(exe)
+           << "\",\"source\":\"" << json_escape(src) << "\",\"exit\":" << rc << "}";
+      cases << "<testcase name=\"" << xml_escape(exe) << "\" file=\"" << xml_escape(src) << "\">";
+      if (rc) {
+        if (!status) status = rc;
+        ++failures;
+        cases << "<failure message=\"exit " << rc << "\"/>";
+      }
+      cases << "</testcase>\n";
+    }
+    xml << "<testsuite tests=\"" << total << "\" failures=\"" << failures << "\">\n"
+        << cases.str() << "</testsuite>\n";
+    Path jtmp = "target/reports/.results.json.tmp", xtmp = "target/reports/.junit.xml.tmp";
+    write_file(jtmp, json.str() + "]\n");
+    write_file(xtmp, xml.str());
+    auto jst = fs::symlink_status("target/reports/results.json");
+    auto xst = fs::symlink_status("target/reports/junit.xml");
+    require(jst.type() != fs::file_type::symlink && jst.type() != fs::file_type::directory,
+            "invalid results.json");
+    require(xst.type() != fs::file_type::symlink && xst.type() != fs::file_type::directory,
+            "invalid junit.xml");
+    fs::rename(jtmp, "target/reports/results.json");
+    fs::rename(xtmp, "target/reports/junit.xml");
+    if (coverage && status != 0) {
+      error_code ec;
+      fs::remove_all(prof_dir, ec);
+    }
+    return status;
+  }
+  throw runtime_error("unknown task: " + op);
+}
+
 extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc >= 2, "missing command");
   require(!fs::is_symlink("target"), "target symlink");
   string cmd(argv[1]);
   if (cmd == "__tidy") return tidy_unit(argc - 1, argv + 1);
+  if (cmd == "__task") return common_task(argc - 1, argv + 1);
   if (cmd == "quality") return quality::run(argc - 1, argv + 1);
   if (cmd == "workspace") {
     workspace(argc, argv);
@@ -911,36 +1192,6 @@ extern "C" int cago_manifest(int argc, char **argv) try {
 }
 
 #ifdef _WIN32
-static string json_escape(const string &s) {
-  string out;
-  for (unsigned char c : s) {
-    if (c == '\\') out += "\\\\";
-    else if (c == '"') out += "\\\"";
-    else if (c == '\n') out += "\\n";
-    else if (c == '\r') out += "\\r";
-    else if (c == '\t') out += "\\t";
-    else if (c < 0x20) {
-      char buf[7];
-      snprintf(buf, sizeof(buf), "\\u%04x", c);
-      out += buf;
-    } else out += static_cast<char>(c);
-  }
-  return out;
-}
-
-static string xml_escape(const string &s) {
-  string out;
-  for (char c : s) {
-    if (c == '&') out += "&amp;";
-    else if (c == '<') out += "&lt;";
-    else if (c == '>') out += "&gt;";
-    else if (c == '"') out += "&quot;";
-    else if (c == '\'') out += "&apos;";
-    else out += c;
-  }
-  return out;
-}
-
 static int windows_task(vector<string> args, string &text) {
   const auto &op = args.at(1);
   if (op == "tools") {
@@ -986,80 +1237,6 @@ if (!(Test-Path -LiteralPath $exe)) {
 if ((& $exe version) -ne '0.14.1') { throw 'Wrong Zig version' }
 $exe.Replace('\','/')
 )PS"}, &text);
-  }
-  if (op == "path") {
-    require(regex_match(args.at(2), regex("([A-Za-z]:/)?[a-zA-Z0-9_./+-]+")), "unsupported Zig path");
-    return 0;
-  }
-  if (op == "mkdir") {
-    fs::create_directories(args.at(2));
-    return 0;
-  }
-  if (op == "db") {
-    string db;
-    if (int rc = win::run({"ninja", "-f", args.at(2), "-t", "compdb", "compile", "c_compile", "vendor"}, &db)) return rc;
-    db = regex_replace(db, regex(R"re(("command": *")[^ "]+ c\+\+ )re"), "$1clang++ ");
-    db = regex_replace(db, regex(R"re(("command": *")[^ "]+ cc )re"), "$1clang ");
-    bool local = args.at(4).empty();
-    Path dest = (local ? Path(".") : Path(args.at(3))) / "compile_commands.json";
-    Path stamp = "target/.cago-compdb-copy";
-    if (local && fs::exists(dest) && (!fs::is_regular_file(stamp) || read_file(dest) != read_file(stamp))) {
-      cerr << "cago: preserving unmanaged compile_commands.json\n";
-      return args.at(5) == "compdb" ? 1 : 0;
-    }
-    if (local) write_file(stamp, db);
-    write_file(dest, db);
-    return 0;
-  }
-  if (op == "verify") {
-    for (string cmd : {"build", "test", "pbt", "fuzz"}) {
-      if ((cmd == "pbt" && !fs::is_directory("properties")) || (cmd == "fuzz" && !fs::is_directory("fuzz"))) continue;
-      vector<string> child{cago_path(), cmd};
-      child.insert(child.end(), args.begin()+2, args.end());
-      if (int rc = win::run(child)) return rc;
-    }
-    return 0;
-  }
-  if (op == "validate") {
-    for (int i : {2, 3}) {
-      auto &s = args.at(i);
-      require(regex_match(s, regex("[0-9]{1,10}")) && stoull(s) > 0 &&
-              stoull(s) <= (i == 2 ? 10000ULL : 4294967295ULL), "invalid cases or seed");
-    }
-    return 0;
-  }
-  if (op == "rapid") {
-    auto params = "seed=" + args.at(2) + " max_success=" + args.at(3);
-    require(SetEnvironmentVariableW(L"RC_PARAMS", win::wide(params).c_str()), "cannot set RC_PARAMS");
-    for (size_t i = 4; i < args.size(); ++i)
-      if (int rc = win::run({args[i]})) return rc;
-    return 0;
-  }
-  if (op == "report") {
-    require(args.size() >= 3 && (args.size() - 3) % 2 == 0, "invalid report arguments");
-    require(!fs::is_symlink("target/reports"), "report symlink");
-    fs::create_directories("target/reports");
-    ostringstream json, cases, xml;
-    int status = 0, failures = 0;
-    size_t total = (args.size() - 3) / 2;
-    json << "[";
-    for (size_t i = 3; i + 1 < args.size(); i += 2) {
-      const string &exe = args[i], &src = args[i + 1];
-      int rc = win::run({exe});
-      json << (i == 3 ? "" : ",") << "{\"executable\":\"" << json_escape(exe)
-           << "\",\"source\":\"" << json_escape(src) << "\",\"exit\":" << rc << "}";
-      cases << "<testcase name=\"" << xml_escape(exe) << "\" file=\"" << xml_escape(src) << "\">";
-      if (rc) {
-        if (!status) status = rc;
-        ++failures;
-        cases << "<failure message=\"exit " << rc << "\"/>";
-      }
-      cases << "</testcase>\n";
-    }
-    xml << "<testsuite tests=\"" << total << "\" failures=\"" << failures << "\">\n" << cases.str() << "</testsuite>\n";
-    write_file("target/reports/results.json", json.str() + "]\n");
-    write_file("target/reports/junit.xml", xml.str());
-    return status;
   }
   throw runtime_error("unknown Windows task");
 }

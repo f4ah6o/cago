@@ -2,7 +2,7 @@ set -euo pipefail
 action=$1
 shift
 root=target/testkit/host
-if [[ $action == prepare || ( $action == report && $1 == coverage ) ]]; then
+if [[ $action == prepare || $action == coverage ]]; then
   bin=${CAGO_LLVM_BIN:-}
   if [[ -z $bin && $(uname) == Darwin ]]; then
     bin=$(dirname "$(xcrun --find clang++)")
@@ -53,22 +53,6 @@ if [[ $action == prepare ]]; then
   "$root/usr/bin/clang++-18" --version >&2
   exit 0
 fi
-if [[ $action == verify ]]; then
-  cli=$1
-  shift
-  "$cli" build "$@"
-  "$cli" test "$@"
-  for item in properties:pbt fuzz:fuzz; do
-    [[ ! -d ${item%:*} ]] || "$cli" "${item#*:}" "$@"
-  done
-  exit 0
-fi
-if [[ $action == rapid ]]; then
-  export RC_PARAMS="seed=$1 max_success=$2"
-  shift 2
-  for exe; do "$exe"; done
-  exit 0
-fi
 if [[ $action == libfuzzer ]]; then
   seed=$1 runs=$2
   shift 2
@@ -81,70 +65,19 @@ if [[ $action == libfuzzer ]]; then
   done
   exit 0
 fi
-[[ $action == report ]] || exit 1
-profile=$1
-shift
+[[ $action == coverage ]] || exit 1
 dir=target/reports
-[[ ! -L $dir ]] || exit 1
-mkdir -p "$dir"
-tmp=$(mktemp -d "$dir/tmp.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
-json_escape() {
-  local s=$1
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  s=${s//$'\t'/\\t}
-  s=${s//$'\r'/\\r}
-  s=${s//$'\n'/\\n}
-  printf '%s' "$s"
-}
-xml_escape() {
-  local s=$1
-  s=${s//&/&amp;}
-  s=${s//</&lt;}
-  s=${s//>/&gt;}
-  s=${s//\"/&quot;}
-  s=${s//\'/&apos;}
-  printf '%s' "$s"
-}
-echo '[' > "$tmp/results.json"
-status=0 failures=0 sep=''
+prof_dir="$dir/.profraw"
+[[ ! -L $dir && ! -L $prof_dir ]] || exit 1
+trap 'rm -rf "$prof_dir"' EXIT
 objects=()
-(( $# % 2 == 0 )) || exit 1
-total=$(( $# / 2 ))
-while (( $# >= 2 )); do
-  exe=$1
-  src=$2
-  shift 2
-  rc=0
-  LLVM_PROFILE_FILE="$tmp/${exe##*/}-%p.profraw" "$exe" || rc=$?
-  objects+=(-object "$exe")
-  printf '%s{"executable":"%s","source":"%s","exit":%d}\n' "$sep" "$(json_escape "$exe")" "$(json_escape "$src")" "$rc" >> "$tmp/results.json"
-  sep=,
-  printf '<testcase name="%s" file="%s">' "$(xml_escape "$exe")" "$(xml_escape "$src")" >> "$tmp/body"
-  if (( rc != 0 )); then
-    if (( status == 0 )); then status=$rc; fi
-    failures=$((failures+1))
-    printf '<failure message="exit %s"/>' "$rc" >> "$tmp/body"
-  fi
-  echo '</testcase>' >> "$tmp/body"
-done
-echo ']' >> "$tmp/results.json"
-{
-  printf '<testsuite tests="%d" failures="%d">\n' "$total" "$failures"
-  cat "$tmp/body"
-  echo '</testsuite>'
-} > "$tmp/junit.xml"
-for file in results.json junit.xml; do [[ ! -d "$dir/$file" ]] || exit 1; mv "$tmp/$file" "$dir/$file"; done
-if [[ $profile == coverage && $status == 0 ]]; then
-  "$profdata" merge -sparse "$tmp"/*.profraw -o "$tmp/all.profdata"
-  cov=("$covtool" report "${objects[@]}" "-instr-profile=$tmp/all.profdata" '-ignore-filename-regex=(/target/|/usr/)')
-  "${cov[@]}" | tee "$tmp/coverage.txt"
-  cov[1]=export
-  "${cov[@]}" -format=lcov > "$tmp/coverage.lcov"
-  [[ ! -d "$dir/coverage.lcov" ]] || exit 1
-  mv "$tmp/coverage.lcov" "$dir/coverage.lcov"
-  [[ ! -d "$dir/coverage.txt" ]] || exit 1
-  mv "$tmp/coverage.txt" "$dir/coverage.txt"
-fi
-exit "$status"
+for exe; do objects+=(-object "$exe"); done
+"$profdata" merge -sparse "$prof_dir"/*.profraw -o "$prof_dir/all.profdata"
+cov=("$covtool" report "${objects[@]}" "-instr-profile=$prof_dir/all.profdata" '-ignore-filename-regex=(/target/|/usr/)')
+"${cov[@]}" | tee "$prof_dir/coverage.txt"
+cov[1]=export
+"${cov[@]}" -format=lcov > "$prof_dir/coverage.lcov"
+[[ ! -d "$dir/coverage.lcov" ]] || exit 1
+mv "$prof_dir/coverage.lcov" "$dir/coverage.lcov"
+[[ ! -d "$dir/coverage.txt" ]] || exit 1
+mv "$prof_dir/coverage.txt" "$dir/coverage.txt"
