@@ -2,25 +2,9 @@ name: strict
 on: [push, pull_request]
 permissions:
   contents: read
+  actions: read
 jobs:
-  windows-build:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x86_64, aarch64]
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          export PATH="$HOME/.moon/bin:$PATH"
-          bash windows.sh ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-${{ matrix.arch }}
-          path: target/native/${{ matrix.arch }}-windows-gnu/cago.exe
   windows:
-    needs: windows-build
     strategy:
       fail-fast: false
       matrix:
@@ -33,15 +17,27 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: cli-${{ matrix.arch }}
+          github-token: ${{ github.token }}
+          run-id: 52919556106
       - shell: bash
         run: |
           export PATH="/usr/bin:$PATH"
           ./cago.exe --help
           ./cago.exe new hello
           cd hello
-          python -m pip install clang-format==18.1.8 clang-tidy==18.1.8 ninja
-          for t in clang-format clang-tidy; do src=$(which "$t"); cp "${src%.exe}.exe" "./$t-18.exe"; done
-          export PATH="$PWD:$PATH"
+          set -x
+          tools="$RUNNER_TEMP/cago-tools"
+          python -m pip install --target "$tools" --platform win_amd64 --only-binary=:all: clang-format==18.1.8 clang-tidy==18.1.8 ninja==1.13.2
+          tools=$(cygpath -u "$tools")
+          find "$tools" -iname '*.exe'
+          for t in clang-format clang-tidy; do
+            cp "$(find "$tools" -ipath "*/data/bin/$t.exe" -print -quit)" "$tools/$t-18.exe"
+          done
+          cp "$(find "$tools" -ipath "*/data/bin/ninja.exe" -print -quit)" "$tools/ninja.exe"
+          export PATH="$tools:$PATH"
+          clang-tidy-18 --version
+          ninja --version
+          which bash
           ../cago.exe run
           ../cago.exe test
           CAGO_OFFLINE=1 ../cago.exe verify --locked
