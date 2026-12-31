@@ -332,7 +332,7 @@ fn main {
     "  depfile = $out.d",
     "  deps = gcc",
     "rule archive",
-    "  command = " + (if windows { "cmd /c if exist $out del /q $out & " } else { "rm -f $out && " }) + zig + " ar rcs $out $in",
+    "  command = " + (if windows { "cmd /d /c (if exist $out del /q $out) & " } else { "rm -f $out && " }) + zig + " ar rcs $out $in",
     "rule link",
     "  command = " + compiler + " $in -o $out" + link,
   ]
