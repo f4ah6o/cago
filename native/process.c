@@ -46,7 +46,7 @@ moonbit_bytes_t cago_exec(int capture) {
     if (out && dup2(fileno(out), 1) < 0) _exit(1);
     if (!strcmp(args[0], ":manifest")) exit(cago_manifest((int)count, args));
     const char *root = getenv("CAGO_PRIVATE_TOOLS");
-    if (root && (!strcmp(args[0], "ninja") || !strncmp(args[0], "clang", 5))) {
+    if (root && *root && (!strcmp(args[0], "ninja") || !strncmp(args[0], "clang", 5))) {
       char exe[8192], libs[8192];
       snprintf(exe, sizeof(exe), "%s/usr/bin/%s", root, args[0]);
 #if defined(__aarch64__)

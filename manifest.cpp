@@ -52,13 +52,14 @@ void init(string name, bool create) {
     require(fs::create_directory(name), "project already exists");
     fs::current_path(name);
   }
-  require(!fs::exists("Cago.toml") && !fs::exists("src/main.cpp") && !fs::is_symlink("src"),
+  require(!fs::exists("Cago.toml") && !fs::exists("src/main.cpp") && !fs::is_symlink("src") &&
+              !fs::is_symlink("tests"),
           "project already exists or unsafe src");
   fs::create_directory("src");
   write_file("Cago.toml", "[package]\nname = \"" + name + "\"\nedition = \"c++20\"\n");
   write_file("src/main.cpp", "#include <cstdio>\n\nint main() { std::puts(\"Hello, Cago!\"); }\n");
-  if (create) {
-    fs::create_directory("tests");
+  if (!fs::exists("tests")) fs::create_directory("tests");
+  if (!fs::exists("tests/example.cpp")) {
     write_file("tests/example.cpp", "#include <cago/test.hpp>\n\nTEST_CASE(\"addition\") { CHECK(1 + 2 == 3); }\n");
   }
   if (!fs::exists(".gitignore")) write_file(".gitignore", "/target/\n");
@@ -154,6 +155,22 @@ bool matches(const string &req, Version candidate) {
 const char *public_index =
 #include "target/native/index.inc"
 ;
+
+const char *registry_env() {
+  const char *file = getenv("CAGO_REGISTRY");
+  return (file && *file) ? file : nullptr;
+}
+
+toml::table load_catalog(const string &name, bool is_recipe) {
+  if (const char *file = registry_env()) {
+    auto custom = toml::parse_file(file);
+    if (is_recipe ? custom["recipes"][name].is_table() : custom[name].is_table()) return custom;
+  } else if (fs::exists("Cago.registry.toml")) {
+    auto custom = toml::parse_file("Cago.registry.toml");
+    if (is_recipe ? custom["recipes"][name].is_table() : custom[name].is_table()) return custom;
+  }
+  return toml::parse(string_view(public_index));
+}
 
 Path archive_source(string url, string sum, string prefix, string files) {
   [[maybe_unused]] const char *script = R"SH(
@@ -261,11 +278,7 @@ struct Resolver {
 
   void library(string name, const toml::table *requested) {
     validate(name);
-    auto catalog = toml::parse(string_view(public_index));
-    if (const char *file = getenv("CAGO_REGISTRY")) catalog = toml::parse_file(file);
-    else if (fs::exists("Cago.registry.toml")) catalog = toml::parse_file("Cago.registry.toml");
-    if (!catalog["recipes"][name].is_table())
-      catalog = toml::parse(string_view(public_index));
+    auto catalog = load_catalog(name, true);
     auto recipe = catalog["recipes"][name].as_table();
     require(recipe, "missing recipe " + name);
     string ver = requested ? (*requested)["version"].value_or(string{}) : catalog[name]["latest"].value_or(string{});
@@ -609,10 +622,7 @@ void workspace(int argc, char **argv) {
 }
 
 toml::table lookup(string name, string version) {
-  const char *file = getenv("CAGO_REGISTRY");
-  auto index = file || fs::exists("Cago.registry.toml")
-                   ? toml::parse_file(file ? file : "Cago.registry.toml")
-                   : toml::parse(string_view(public_index));
+  auto index = load_catalog(name, false);
   auto entry = index[name];
   require(entry.is_table(), "unknown registry package: " + name);
   string req;
@@ -671,6 +681,8 @@ void edit(int argc, char **argv) {
         spec.insert("headers", string(argv[8]));
       }
     } else if (argc == 5 && flag == "--rev" && present) {
+      require((*deps)[name]["git"].is_string() && !(*deps)[name]["recipe"].is_string(),
+              "expected a git dependency");
       spec.insert("git", (*deps)[name]["git"].value_or(string{}));
       spec.insert("rev", string(argv[4]));
       for (const string field : {"headers", "subdir"}) {
@@ -752,6 +764,36 @@ extern "C" int cago_manifest(int argc, char **argv) try {
 }
 
 #ifdef _WIN32
+static string json_escape(const string &s) {
+  string out;
+  for (unsigned char c : s) {
+    if (c == '\\') out += "\\\\";
+    else if (c == '"') out += "\\\"";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') out += "\\r";
+    else if (c == '\t') out += "\\t";
+    else if (c < 0x20) {
+      char buf[7];
+      snprintf(buf, sizeof(buf), "\\u%04x", c);
+      out += buf;
+    } else out += static_cast<char>(c);
+  }
+  return out;
+}
+
+static string xml_escape(const string &s) {
+  string out;
+  for (char c : s) {
+    if (c == '&') out += "&amp;";
+    else if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
+    else if (c == '"') out += "&quot;";
+    else if (c == '\'') out += "&apos;";
+    else out += c;
+  }
+  return out;
+}
+
 static int windows_task(vector<string> args, string &text) {
   const auto &op = args.at(1);
   if (op == "tools") {
@@ -851,11 +893,14 @@ $exe.Replace('\','/')
     fs::create_directories("target/reports");
     ostringstream json, cases, xml;
     int status = 0, failures = 0;
+    size_t total = (args.size() - 3) / 2;
     json << "[";
-    for (size_t i = 3; i < args.size(); ++i) {
-      int rc = win::run({args[i]});
-      json << (i == 3 ? "" : ",") << "{\"executable\":\"" << args[i] << "\",\"exit\":" << rc << "}";
-      cases << "<testcase name=\"" << args[i] << "\">";
+    for (size_t i = 3; i + 1 < args.size(); i += 2) {
+      const string &exe = args[i], &src = args[i + 1];
+      int rc = win::run({exe});
+      json << (i == 3 ? "" : ",") << "{\"executable\":\"" << json_escape(exe)
+           << "\",\"source\":\"" << json_escape(src) << "\",\"exit\":" << rc << "}";
+      cases << "<testcase name=\"" << xml_escape(exe) << "\" file=\"" << xml_escape(src) << "\">";
       if (rc) {
         if (!status) status = rc;
         ++failures;
@@ -863,7 +908,7 @@ $exe.Replace('\','/')
       }
       cases << "</testcase>\n";
     }
-    xml << "<testsuite tests=\"" << args.size()-3 << "\" failures=\"" << failures << "\">\n" << cases.str() << "</testsuite>\n";
+    xml << "<testsuite tests=\"" << total << "\" failures=\"" << failures << "\">\n" << cases.str() << "</testsuite>\n";
     write_file("target/reports/results.json", json.str() + "]\n");
     write_file("target/reports/junit.xml", xml.str());
     return status;
