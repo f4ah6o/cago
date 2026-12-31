@@ -1,10 +1,21 @@
 # Cago
 
-An experimental Cargo-style CLI for single-executable C and C++ projects on Linux.
-Build with `bash build.sh` using MoonBit Native, GCC, Git and libtomlplusplus-dev. The first build fetches the pinned doctest header and its MIT license. Install the single executable
-`cago` on PATH. The manifest resolver is linked into the executable. Runtime tools include Ninja, Git, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
+An experimental Cargo-style CLI for single-executable C and C++ projects on Linux and Apple Silicon macOS.
+On Linux build with `bash build.sh` using MoonBit Native, GCC, Git and libtomlplusplus-dev. The first build fetches the pinned doctest header and its MIT license. Install the single executable
+`cago` on PATH. The manifest resolver is linked into the executable. Linux runtime tools include Ninja, Git, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
 See the CI workflow for the Ubuntu setup.
 
+### Apple Silicon
+
+Install Xcode Command Line Tools and MoonBit Native. Run `bash build.sh`.
+The build uses Zig C++ with the Apple SDK for the resolver, a pinned
+toml++ checkout and the native MoonBit linker. Provide Ninja,
+`clang-format-18` and `clang-tidy-18` on PATH. The darwin CI job shows
+a Python venv setup for those binaries. Only `setup` and `clangd` also
+require `clangd-18`. The Ubuntu instrumentation profiles are unavailable.
+Intel macOS and Windows are cross-build destinations, not tested CLI hosts.
+
+### First project
 1. Run `cago new hello` and `cd hello`, or use `cago init` in an empty directory.
 2. Write C++ in src/main.cpp and additional translation units under src.
    Put public headers in include. Select c++17, c++20 or c++23 in Cago.toml.
@@ -110,7 +121,7 @@ ASCII paths without spaces. Registry lookups use local or bundled metadata.
 
 ## Zig
 
-Cago selects Zig 0.14.1 from PATH or downloads the official Linux x86_64
+Cago selects Zig 0.14.1 from PATH or downloads the official Linux or macOS x86_64
 or aarch64 archive on first compilation. SHA-256 is pinned in zig.sh from
 https://ziglang.org/download/index.json and checked before extraction to
 the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. On hosts other than Ubuntu 24.04, LLVM 18 and Ninja
@@ -138,7 +149,7 @@ plus x86_64 and aarch64 with either -windows-gnu or -macos.
 Lint uses host headers. Use `cago test --no-run --target aarch64-macos` or
 `cago pbt --no-run --target x86_64-windows-gnu` to build test binaries for
 another machine. Cago prints their paths and skips execution. Run them on
-the destination OS. The CLI itself still requires Linux. Cross builds
+the destination OS. Host CI covers Linux and Apple Silicon macOS. Cross builds
 exclude host instrumentation.
 
 ## Editing dependencies
@@ -356,7 +367,7 @@ build settings. Refresh older compiled-package locks once with `cago check`.
 Each .c or .cpp file in properties/ or fuzz/ is a standalone executable.
 It links the same package sources as tests/ except src/main.*. All three
 suites participate in format and lint checks. The extended runners are
-opt-in. They require GNU timeout and execute trusted programs locally.
+opt-in. They execute trusted programs locally.
 The timeout is per input or test process (default 2 seconds, maximum 60).
 Exit 0 means success. Reserve exits 124–127 and 137 for runner failures
 and timeouts. Build time is outside that limit.

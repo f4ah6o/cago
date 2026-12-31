@@ -296,7 +296,7 @@ struct Resolver {
     packages.emplace(name, fs::canonical(dest));
     auto checked = [&](const string &path) {
       Path item = dest;
-      for (auto &part : Path(path)) {
+      for (const auto &part : Path(path)) {
         item /= part;
         require(!fs::is_symlink(item), "recipe symlink");
       }
