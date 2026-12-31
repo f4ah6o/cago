@@ -99,3 +99,37 @@ if "$cli" lint --locked; then exit 1; fi
 rm src/invalid.c
 printf 'corrupt' >> target/amalgamation/*/sqlite3.c
 if "$cli" build --locked; then exit 1; fi
+
+cd "$work"
+"$cli" new custom
+cd custom
+git init -q "$work/source"
+echo 'int example(void) { return VALUE; }' > "$work/source/sample.c"
+git -C "$work/source" add .
+git -C "$work/source" -c user.name=Test -c user.email=test@example.org commit -qm library
+rev=$(git -C "$work/source" rev-parse HEAD)
+dest="target/git/sample-$rev"
+mkdir -p target/git
+git clone -q "$work/source" "$dest"
+git -C "$dest" remote set-url origin https://example.org/sample.git
+cat > Cago.registry.toml <<INDEX
+[sample]
+latest = "1.0.0"
+"1.0.0" = {recipe="sample", git="https://example.org/sample.git", rev="$rev"}
+[recipes.sample]
+output = "libsample"
+sources = ["sample.c"]
+defines = ["VALUE=42"]
+INDEX
+echo 'extern "C" int example(); int main() { return example() == 42 ? 0 : 1; }' > src/main.cpp
+"$cli" add sample
+"$cli" fmt
+"$cli" run --locked
+test -s target/debug/.objects/libsample.a
+sed -i 's/VALUE=42/VALUE=41/' Cago.registry.toml
+if "$cli" build --locked; then exit 1; fi
+sed -i 's/VALUE=41/VALUE=1;false/' Cago.registry.toml
+if "$cli" build; then exit 1; fi
+sed -i 's/VALUE=1;false/VALUE=42/' Cago.registry.toml
+echo 'dependencies = ["sample"]' >> Cago.registry.toml
+if "$cli" build; then exit 1; fi

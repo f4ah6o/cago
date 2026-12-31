@@ -32,6 +32,7 @@ fn main {
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
+    println("cago pbt/fuzz [--seed N --cases N --replay FILE] | mutate [--limit N] | all three accept --timeout SECONDS")
     println("cago setup | clangd [ARGS] | compdb")
     println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA [--headers DIR]] | remove NAME | build/check/test/fmt/lint --workspace")
     println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
@@ -77,7 +78,11 @@ fn main {
     run([tool, cmd, if cmd == "new" { argv[2] } else { "" }, ""])
     return
   }
-  if !["compdb", "fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
+  let quality = ["pbt", "fuzz", "mutate"].contains(cmd)
+  let testing = cmd == "test" || quality
+  let suite = if cmd == "pbt" { "properties" } else if cmd == "fuzz" { "fuzz" } else { "tests" }
+  let runner = [tool, "quality", cmd]
+  if !quality && !["compdb", "fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
     stop("invalid command")
   }
   let mut opt = ""
@@ -88,6 +93,11 @@ fn main {
     let flag = argv[i]
     if flag == "--locked" && locked == "" {
       locked = "locked"
+    } else if quality && ["--seed", "--cases", "--timeout", "--limit", "--replay"].contains(flag) && i + 1 < argv.length() {
+      i = i + 1
+      if argv[i] == "--" { stop("invalid option value") }
+      runner.push(flag)
+      runner.push(argv[i])
     } else if flag == "--target" && cmd == "build" && triple == "" && i + 1 < argv.length() {
       i = i + 1
       triple = argv[i]
@@ -115,7 +125,10 @@ fn main {
     flags.push("-O0")
     flags.push("-g")
   }
-  if cmd == "test" { flags.push("-UNDEBUG") }
+  if testing { flags.push("-UNDEBUG") }
+  let archives : Array[String] = []
+  let outputs : Map[String, String] = Map([])
+  let defines : Map[String, String] = Map([])
   let vendors : Map[String, Array[String]] = Map([])
   let includes : Array[String] = []
   let pinned : Array[String] = []
@@ -134,6 +147,13 @@ fn main {
       includes.push(pair[1])
       flags.push("-isystem")
       flags.push(pair[1])
+    } else if pair[0] == "archive" {
+      archives.push(pair[1])
+      outputs[pair[1]] = pair[2]
+    } else if pair[0] == "defines" || pair[0] == "unix_defines" {
+      if pair[0] == "defines" || triple != "x86_64-windows-gnu" {
+        defines[pair[1]] = defines.get(pair[1]).unwrap_or("") + " -D" + pair[2]
+      }
     } else if pair[0] == "vendor" {
       let name = pair[1]
       if !vendors.contains(name) { vendors[name] = [] }
@@ -184,7 +204,7 @@ fn main {
   let vendor_cc = zig + " cc -std=gnu17 " + (if release { "-O3 -DNDEBUG " } else { "-O0 -g " }) +
     (if triple == "" { "" } else { "-target " + triple + " " }) + includes.join(" ")
   let compiler = zig + " c++ " + flags.join(" ")
-  let dir = out + (if cmd == "test" { "/.tests" } else { "/.objects" })
+  let dir = out + (if testing { "/." + suite } else { "/.objects" })
   run(["mkdir", "-p", dir])
   let graph = [
     "builddir = " + dir,
@@ -218,34 +238,30 @@ fn main {
     match roles[i] {
       "src" => common.push(obj)
       "main" => mains.push(obj)
-      "tests" => tests.push(obj)
+      "tests" | "properties" | "fuzz" => if roles[i] == suite { tests.push(obj) }
       _ => ()
     }
   }
   if targets.is_empty() { stop("no translation units") }
   // Resolve consumers before providers for one-pass static linkers.
-  for name in ["libpng", "zlib", "sqlite"] {
+  for name in archives {
     guard vendors.get(name) is Some(sources) else { continue }
     let objects : Array[String] = []
-    let options = match name {
-      "libpng" => "-DPNG_ARM_NEON_OPT=0 -DPNG_INTEL_SSE_OPT=0 -DPNG_POWERPC_VSX_OPT=0"
-      "zlib" => if triple == "x86_64-windows-gnu" { "" } else { "-DHAVE_UNISTD_H" }
-      _ => "-DSQLITE_OMIT_LOAD_EXTENSION"
-    }
+    let options = defines.get(name).unwrap_or("")
     for j in 0..<sources.length() {
-      let obj = dir + "/" + name + j.to_string() + ".o"
+      let obj = dir + "/" + name + "-" + j.to_string() + ".o"
       graph.push("build " + obj + ": vendor " + sources[j])
       graph.push("  options = " + options)
       objects.push(obj)
     }
-    let archive = dir + "/" + (if name == "libpng" { "libpng" } else if name == "sqlite" { "libsqlite3" } else { "libz" }) + ".a"
+    let archive = dir + "/" + outputs[name] + ".a"
     graph.push("build " + archive + ": archive " + objects.join(" "))
     common.push(archive)
     targets.push(archive)
   }
   let programs : Array[String] = []
-  if cmd == "test" {
-    if tests.is_empty() { stop("no tests found") }
+  if testing {
+    if tests.is_empty() { stop("no tests found in " + suite) }
     for i in 0..<tests.length() {
       let exe = dir + "/test" + i.to_string()
       graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" "))
@@ -263,7 +279,11 @@ fn main {
   run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
-  if cmd == "run" || cmd == "test" {
+  if quality {
+    runner.push("--")
+    for exe in programs { runner.push(exe) }
+    run(runner)
+  } else if cmd == "run" || cmd == "test" {
     for exe in programs { run([exe]) }
   }
 }

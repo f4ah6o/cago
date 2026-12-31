@@ -256,5 +256,95 @@ and compares extracted files with it before reuse. Git recipes compile
 selected upstream sources with GNU C17 flags and no upstream build scripts.
 The prebuilt libpng config is copied outside the checkout. The static
 archives are built by Zig ar per profile and target; system runtime
-libraries may still be dynamic. The recipe set is fixed in the executable.
+libraries may still be dynamic. The bundled recipes can be extended through a local TOML index.
 Linux native integration is covered by `bash static.sh`.
+
+## Adding compiled libraries without rebuilding Cago
+
+Put a release and a recipe in Cago.registry.toml, or set CAGO_REGISTRY
+to an index with both. Keep the index available for builds and updates.
+For example, this index compiles just the CRC implementation from zlib.
+
+```toml
+[crc]
+latest = "1.3.1"
+"1.3.1" = { recipe = "crc", git = "https://github.com/madler/zlib.git", rev = "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf" }
+
+[recipes.crc]
+output = "libcrc"
+sources = ["crc32.c"]
+include = "."
+unix_defines = ["HAVE_UNISTD_H"]
+```
+
+Run `cago add crc`. The output is libcrc.a. A recipe accepts one include
+directory, relative C sources, defines, unix_defines, dependencies by
+name, and an optional copy_header/header_name pair. ZIP recipes use
+archive and sha3 in the release and zip_root and zip_files in the recipe.
+See registry/index.toml. Paths must remain inside the source tree.
+No command hooks or free-form compiler options are accepted. The
+resolver rejects cycles and archive name collisions. One recipe applies
+to all releases of a package. Child packages use the index's latest pin.
+Commit the index alongside the lockfile. The new lock format records
+build settings. Refresh older compiled-package locks once with `cago check`.
+
+## Built-in test tools
+
+Each .c or .cpp file in properties/ or fuzz/ is a standalone executable.
+It links the same package sources as tests/ except src/main.*. All three
+suites participate in format and lint checks. The extended runners are
+opt-in. They require GNU timeout and execute trusted programs locally.
+The timeout is per input or test process (default 2 seconds, maximum 60).
+Exit 0 means success. Reserve exits 124–127 and 137 for runner failures
+and timeouts. Build time is outside that limit.
+
+### Property-based tests
+
+For example, save the following as properties/square.c. It checks a
+property of a result for each signed 32-bit integer on standard input.
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+  char input[64];
+  if (fgets(input, 64, stdin) == NULL) {
+    return 2;
+  }
+  const long long n = strtoll(input, NULL, 10);
+  return n * n >= 0 ? 0 : 1;
+}
+```
+
+Run `cago fmt` and `cago pbt --seed 13 --cases 100`. The runner tries
+zero, ±1 and both signed limits before seeded random values. It shrinks
+toward zero and saves both inputs on failure. For example,
+`cago pbt --replay target/pbt/test0-13-3.input` replays a saved input
+against all properties. The default seed is 1 and default count is 100.
+
+### Byte fuzzing
+
+Run `cago fuzz --cases 1000 --seed 7`. Each harness reads raw stdin until
+EOF and returns nonzero on an invariant violation. Handle malformed data
+as normal input. Optional corpus/ holds up to 256 seed files of at most
+4096 bytes. The runner tries them in sorted order before seeded insertions,
+deletions and bit flips. Without seeds it starts with empty input.
+This is bounded black-box testing with no coverage feedback. Use the
+printed `cago fuzz --replay FILE` command to repeat a failure. Both
+generators allow 1–10000 cases per executable, shrink for up to 64 attempts
+using the same exit status, and keep the original as FILE.original.
+A reduced input is a candidate reproducer, not a guarantee of minimality.
+
+### Mutation testing
+
+Run `cago mutate --limit 32`. The runner first requires a green ordinary
+test suite. It builds one change at a time in scratch directories under
+target/ and runs the tests against that build. Operators are ==, !=,
+<=, >=, && and || in project src/ translation units except main.
+This is a lexical pass, so it can produce invalid or equivalent mutants.
+The default cap is 32, maximum 1000. See target/mutation.txt for source
+locations, outcomes and the percentage killed among killed plus survived.
+A survivor, timeout, invalid build, missing candidate or failing baseline
+returns nonzero. No source file is edited. Run `bash quality.sh` for the
+integration checks.

@@ -5,6 +5,7 @@
 #include <toml++/toml.h>
 #endif
 #include <filesystem>
+#include "quality.hpp"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -115,7 +116,7 @@ const char *public_index =
 #include "target/native/index.inc"
 ;
 
-Path sqlite_source(string url, string sum) {
+Path archive_source(string url, string sum, string prefix, string files) {
   const char *script = R"SH(
 set -euo pipefail
 mkdir -p target/amalgamation
@@ -123,18 +124,18 @@ tmp=$(mktemp -d target/amalgamation/tmp.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 zip=target/amalgamation/$2.zip
 if [[ ! -f $zip ]]; then
-  [[ ${CAGO_OFFLINE:-0} != 1 ]] || { echo 'SQLite unavailable offline' >&2; exit 1; }
+  [[ ${CAGO_OFFLINE:-0} != 1 ]] || { echo 'ZIP unavailable offline' >&2; exit 1; }
   curl -q --proto '=https' --proto-redir '=https' --retry 2 -fsSL "$1" -o "$tmp/pkg"
   zip=$tmp/pkg
 fi
-[[ $(openssl dgst -sha3-256 -r "$zip" | cut -d' ' -f1) == "$2" ]] || { echo 'SQLite checksum mismatch' >&2; exit 1; }
+[[ $(openssl dgst -sha3-256 -r "$zip" | cut -d' ' -f1) == "$2" ]] || { echo 'ZIP checksum mismatch' >&2; exit 1; }
 if [[ $zip == "$tmp/pkg" ]]; then
   mv -T "$zip" "target/amalgamation/$2.zip"
   zip=target/amalgamation/$2.zip
 fi
 mkdir -p "$3"
-for file in sqlite3.c sqlite3.h sqlite3ext.h; do
-  unzip -p "$zip" "sqlite-amalgamation-3550000/$file" > "$tmp/$file"
+for file in $5; do
+  unzip -p "$zip" "$4/$file" > "$tmp/$file"
   [[ ! -L "$3/$file" ]] || exit 1
   if [[ -e "$3/$file" ]]; then
     cmp "$tmp/$file" "$3/$file" || exit 1
@@ -144,15 +145,15 @@ for file in sqlite3.c sqlite3.h sqlite3ext.h; do
 done
 )SH";
   Path dest = Path("target/amalgamation") / sum;
-  require(!fs::is_symlink("target/amalgamation") && !fs::is_symlink(dest), "SQLite cache symlink");
+  require(!fs::is_symlink("target/amalgamation") && !fs::is_symlink(dest), "ZIP cache symlink");
   pid_t pid = fork();
   require(pid >= 0, "fork failed");
   if (!pid) {
-    execl("/bin/bash", "bash", "-c", script, "sqlite", url.c_str(), sum.c_str(), dest.c_str(), nullptr);
+    execl("/bin/bash", "bash", "-c", script, "archive", url.c_str(), sum.c_str(), dest.c_str(), prefix.c_str(), files.c_str(), nullptr);
     _exit(127);
   }
   int status;
-  require(waitpid(pid, &status, 0) == pid && status == 0, "cannot verify SQLite amalgamation");
+  require(waitpid(pid, &status, 0) == pid && status == 0, "cannot verify source ZIP");
   return dest;
 }
 
@@ -166,14 +167,25 @@ struct Resolver {
 
   set<string> compiled;
 
+  set<string> resolving, outputs;
+  vector<string> link_order;
+  map<string, string> resolved;
+
   void library(string name, const toml::table *requested) {
+    validate(name);
     auto catalog = toml::parse(string_view(public_index));
-    auto ver = catalog[name]["latest"].value_or(string{});
+    if (const char *file = getenv("CAGO_REGISTRY")) catalog = toml::parse_file(file);
+    else if (fs::exists("Cago.registry.toml")) catalog = toml::parse_file("Cago.registry.toml");
+    if (!catalog["recipes"][name].is_table())
+      catalog = toml::parse(string_view(public_index));
+    auto recipe = catalog["recipes"][name].as_table();
+    require(recipe, "missing recipe " + name);
+    string ver = requested ? (*requested)["version"].value_or(string{}) : catalog[name]["latest"].value_or(string{});
     auto release = catalog[name][ver].as_table();
     require(release && (*release)["recipe"].value_or(string{}) == name, "unknown compiled recipe");
+    parse_version(ver);
     if (requested) {
       auto spec = *requested;
-      require(spec["version"].value_or(string{}) == ver, "invalid recipe version");
       spec.erase("version");
       if (spec.contains("requirement")) {
         auto req = spec["requirement"].value_or(string{});
@@ -181,57 +193,132 @@ struct Resolver {
         lock << "requirement = \"" << req << "\"\n";
         spec.erase("requirement");
       }
-      require(spec == *release, "compiled recipe does not match bundled pin");
+      require(spec == *release, "compiled recipe pin mismatch");
     }
-    lock << "recipe = \"" << name << "\"\nversion = \"" << ver << "\"\n";
+    require(resolving.insert(name).second, "recipe cycle: " + name);
+    auto list = [&](string key) {
+      vector<string> result;
+      if (recipe->contains(key)) {
+        auto arr = (*recipe)[key].as_array();
+        require(arr, "expected recipe array: " + key);
+        set<string> seen;
+        for (auto &item : *arr) {
+          auto s = item.value_or(string{});
+          require(!s.empty() && seen.insert(s).second, "invalid or duplicate entry: " + key);
+          result.push_back(s);
+        }
+      }
+      return result;
+    };
+    static const set<string> keys{"output","sources","include","defines","unix_defines","dependencies",
+                                  "copy_header","header_name","zip_root","zip_files"};
+    for (auto &&[key, value] : *recipe) {
+      require(keys.count(string(key.str())), "unknown recipe key");
+      require(value.is_string() || value.is_array(), "invalid recipe field");
+    }
+    auto field = [&](string key, string fallback = "") {
+      if (!recipe->contains(key)) return fallback;
+      auto value = (*recipe)[key].value_or(string{});
+      require(!value.empty(), "missing string: " + key);
+      return value;
+    };
+    auto safe = [](const string &s) {
+      require(regex_match(s, regex("[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")), "unsafe recipe path");
+    };
+    string output = field("output");
+    validate(output);
+    auto sources = list("sources");
+    require(!sources.empty(), "empty source list");
+    for (auto &s : sources) {
+      safe(s);
+      require(Path(s).extension() == ".c", "expected C source");
+    }
+    string include = field("include", ".");
+    if (include != ".") safe(include);
+    auto children = list("dependencies");
+    for (auto &child : children) validate(child);
     string url = (*release)["git"].value_or(string{});
     string rev = (*release)["rev"].value_or(string{});
-    if (name == "sqlite") {
+    bool zip = release->contains("archive");
+    if (zip) {
       url = (*release)["archive"].value_or(string{});
       rev = (*release)["sha3"].value_or(string{});
-      lock << "archive = \"" << url << "\"\nsha3 = \"" << rev << "\"\n";
-    } else {
-      lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
+      require(regex_match(url, regex("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+")) &&
+              regex_match(rev, regex("[a-f0-9]{64}")), "invalid ZIP pin");
     }
-    if (!compiled.insert(name).second) return;
-    require(!packages.count(name), "conflicting package " + name);
+    ostringstream normalized;
+    normalized << *recipe;
+    auto identity = ver + "|" + url + "|" + rev + "|" + normalized.str();
+    lock << "recipe = \"" << name << "\"\nversion = \"" << ver << "\"\n";
+    if (zip) lock << "archive = \"" << url << "\"\nsha3 = \"" << rev << "\"\n";
+    else lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
+    if (!compiled.insert(name).second) {
+      require(resolved.at(name) == identity, "conflicting compiled recipe");
+      resolving.erase(name);
+      return;
+    }
+    require(!packages.count(name) && outputs.insert(output).second, "conflicting package or archive " + name);
+    resolved[name] = identity;
+    lock << "[edge.build]\n" << normalized.str() << "\n";
+    for (auto key : {"defines", "unix_defines"}) {
+      for (auto &def : list(key)) {
+        require(regex_match(def, regex("[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?")), "invalid define");
+        rows << key << " " << name << " " << def << "\n";
+      }
+    }
     Path dest = Path("target/git") / (name + "-" + rev);
-    if (name == "sqlite") {
-      dest = sqlite_source(url, rev);
+    if (zip) {
+      auto prefix = field("zip_root");
+      safe(prefix);
+      string files;
+      for (auto &file : list("zip_files")) {
+        safe(file);
+        require(file.find('/') == string::npos, "expected flat ZIP file");
+        files += file + " ";
+      }
+      require(!files.empty(), "missing zip files");
+      dest = archive_source(url, rev, prefix, files);
     } else {
       require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
       checkout(url, rev, dest);
     }
     packages.emplace(name, fs::canonical(dest));
-    rows << "pinned " << dest.string() << "\n";
-    string sources;
-    if (name == "libpng") {
-      Path config = Path("target") / ("png-config-" + rev);
+    auto checked = [&](const string &path) {
+      Path item = dest;
+      for (auto &part : Path(path)) {
+        item /= part;
+        require(!fs::is_symlink(item), "recipe symlink");
+      }
+      return item;
+    };
+    require(fs::is_directory(checked(include)), "missing include directory");
+    rows << "pinned " << checked(include).string() << "\n";
+    if (recipe->contains("copy_header") || recipe->contains("header_name")) {
+      auto src = field("copy_header"), dst = field("header_name");
+      safe(src);
+      safe(dst);
+      require(dst.find('/') == string::npos && Path(dst).extension() == ".h", "invalid config header");
+      Path config = Path("target") / ("config-" + name + "-" + rev);
       require(!fs::is_symlink(config), "config symlink");
       fs::create_directories(config);
-      auto header = config / "pnglibconf.h";
-      auto data = read_file(dest / "scripts/pnglibconf.h.prebuilt");
+      auto header = config / dst;
+      require(!fs::is_symlink(header), "header symlink");
+      auto data = read_file(checked(src));
       if (!fs::exists(header) || read_file(header) != data) write_file(header, data);
       rows << "pinned " << config.string() << "\n";
-      sources = "png pngerror pngget pngmem pngpread pngread pngrio pngrtran pngrutil pngset pngtrans pngwio pngwrite pngwtran pngwutil";
-    } else if (name == "zlib") {
-      sources = "adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate inftrees trees uncompr zutil";
-    } else {
-      sources = "sqlite3";
     }
-    istringstream names(sources);
-    for (string file; names >> file;) {
-      auto path = dest / (file + ".c");
-      require(fs::is_regular_file(path) && !fs::is_symlink(path), "missing recipe source " + file);
+    for (auto &file : sources) {
+      auto path = checked(file);
+      require(fs::is_regular_file(path), "missing recipe source " + file);
       rows << "vendor " << name << " " << path.string() << "\n";
     }
-    if (release->contains("requires")) {
-      auto child = (*release)["requires"].value_or(string{});
+    for (auto &child : children) {
       lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << child << "\"\n";
       library(child, nullptr);
     }
+    resolving.erase(name);
+    link_order.push_back(name + " " + output);
   }
-
   void add_headers(const string &name, const Path &dest, const string &dir) {
     require(dir == "." || regex_match(dir, regex("[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*")),
             "invalid header directory");
@@ -266,8 +353,8 @@ struct Resolver {
     static const set<string> units{".c", ".cpp", ".cc", ".cxx"};
     static const set<string> headers{".h", ".hpp", ".hxx", ".hh", ".inl"};
     static const regex suppression(R"(NOLINT|clang-format\s+off|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored)");
-    for (string kind : {"src", "include", "tests", "examples"}) {
-      if (library && (kind == "tests" || kind == "examples")) continue;
+    for (string kind : {"src", "include", "tests", "examples", "properties", "fuzz"}) {
+      if (library && kind != "src" && kind != "include") continue;
       Path dir = root / kind;
       require(!fs::is_symlink(dir), "symlink in sources");
       if (!fs::exists(dir)) continue;
@@ -511,6 +598,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc >= 2, "missing command");
   require(!fs::is_symlink("target"), "target symlink");
   string cmd(argv[1]);
+  if (cmd == "quality") return quality::run(argc - 1, argv + 1);
   if (cmd == "workspace") {
     workspace(argc, argv);
     return 0;
@@ -541,6 +629,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
       fs::rename("Cago.lock.tmp", "Cago.lock");
     }
     r.emit_headers();
+    for (auto it = r.link_order.rbegin(); it != r.link_order.rend(); ++it) r.rows << "archive " << *it << "\n";
     cout << r.rows.str();
   }
   return 0;
