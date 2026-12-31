@@ -98,3 +98,70 @@ jobs:
           grep 'failures="0"' target/reports/junit.xml
       - run: bash quality.sh
       - run: bash integration.sh frameworks
+  windows-build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          export PATH="$HOME/.moon/bin:$PATH"
+          bash windows.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.arch }}
+          path: target/native/${{ matrix.arch }}-windows-gnu/cago.exe
+  windows:
+    needs: windows-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, arch: x86_64 }
+          - { os: windows-11-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-${{ matrix.arch }}
+      - shell: bash
+        run: |
+          export PATH="/usr/bin:$PATH"
+          ./cago.exe --help
+          ./cago.exe new hello
+          cd hello
+          tools="$RUNNER_TEMP/cago-tools"
+          python -m pip install --target "$tools" --platform win_amd64 --only-binary=:all: clang-format==22.1.8 clang-tidy==22.1.8 ninja==1.13.2
+          tools=$(cygpath -u "$tools")
+          for t in clang-format clang-tidy; do
+            cp "$(find "$tools" -ipath "*/data/bin/$t.exe" -print -quit)" "$tools/$t.exe"
+          done
+          cp "$tools/bin/ninja.exe" "$tools/ninja.exe"
+          export PATH="$tools:$PATH"
+          clang-tidy --version
+          ninja --version
+          which bash
+          ../cago.exe run
+          ../cago.exe test
+          CAGO_OFFLINE=1 ../cago.exe verify --locked
+          grep 'failures="0"' target/reports/junit.xml
+          mkdir properties
+          cat > properties/input.cpp <<'CPP'
+          #include <cstdio>
+          int main() { return std::getchar() == EOF ? 1 : 0; }
+          CPP
+          ../cago.exe fmt
+          ../cago.exe pbt --cases 3
+          cat > properties/input.cpp <<'CPP'
+          #include <chrono>
+          #include <thread>
+          int main() { std::this_thread::sleep_for(std::chrono::seconds(4)); }
+          CPP
+          ../cago.exe fmt
+          if ../cago.exe pbt --cases 1 --timeout 1 > timed.log 2>&1; then exit 1; fi
+          cat timed.log
+          grep 'exit=124' timed.log

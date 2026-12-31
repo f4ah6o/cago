@@ -1,6 +1,6 @@
 # Cago
 
-An experimental Cargo-style CLI for single-executable C and C++ projects on Linux and Apple Silicon macOS.
+An experimental Cargo-style CLI for single-executable C and C++ projects on Linux, Apple Silicon macOS and Windows.
 On Linux build with `bash build.sh` using MoonBit Native, GCC, Git and libtomlplusplus-dev. The first build fetches the pinned doctest header and its MIT license. Install the single executable
 `cago` on PATH. The manifest resolver is linked into the executable. Linux runtime tools include Ninja, Git, bash, curl, flock, tar, xz, sha256sum, `clang-format-18` and `clang-tidy-18`.
 See the CI workflow for the Ubuntu setup.
@@ -13,7 +13,23 @@ toml++ checkout and the native MoonBit linker. Provide Ninja,
 `clang-format-18` and `clang-tidy-18` on PATH. The darwin CI job shows
 a Python venv setup for those binaries. Only `setup` and `clangd` also
 require `clangd-18`. The Ubuntu instrumentation profiles are unavailable.
-Windows is a cross-build destination. macOS requires Apple Silicon for both the host and target.
+macOS requires Apple Silicon for both the host and target.
+
+### Windows x64 and ARM64
+
+Download the matching `cli-x86_64` or `cli-aarch64` artifact from the strict
+workflow and extract `cago.exe`. Use Git Bash with its `/usr/bin` ahead of
+Windows System32 on PATH. Install Ninja, Visual Studio C++ headers and
+`clang-format` and `clang-tidy` from LLVM 22 or newer. Keep their unversioned
+executable names. The `setup` and `clangd` commands also require `clangd` 22+.
+CI uses x64 LLVM tools on both hosts. Cago and the downloaded Zig compiler
+use the host architecture. Use a Zig cache path without spaces.
+
+To build the Windows CLI on Linux, install MoonBit Native, Python 3 and Git,
+then run `bash windows.sh x86_64` or `bash windows.sh aarch64`. The script
+emits C from MoonBit and links the Windows runtime and resolver via Zig.
+Find the executable in `target/native/ARCH-windows-gnu/cago.exe`.
+The host Clang instrumentation profiles still require Ubuntu.
 
 ### First project
 
@@ -122,11 +138,10 @@ ASCII paths without spaces. Registry lookups use local or bundled metadata.
 
 ## Zig
 
-Cago selects Zig 0.14.1 from PATH or downloads the official Linux x86_64
+Cago selects Zig 0.14.1 from PATH or downloads the official Linux or Windows x86_64
 or aarch64 archive, or the Apple Silicon macOS archive on first compilation. SHA-256 is pinned in zig.sh from
 https://ziglang.org/download/index.json and checked before extraction to
-the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. On hosts other than Ubuntu 24.04, LLVM 18 and Ninja
-must already be installed.
+the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. Outside Ubuntu 24.04, install Ninja and the LLVM tools for your host first.
 
 ## Git and lockfiles
 
@@ -150,7 +165,7 @@ plus x86_64-windows-gnu, aarch64-windows-gnu and aarch64-macos.
 Lint uses host headers. Use `cago test --no-run --target aarch64-macos` or
 `cago pbt --no-run --target x86_64-windows-gnu` to build test binaries for
 another machine. Cago prints their paths and skips execution. Run them on
-the destination OS. Host CI covers Linux and Apple Silicon macOS. Cross builds
+the destination OS. Host CI covers Linux, Apple Silicon macOS and Windows. Cross builds
 exclude host instrumentation.
 
 ## Editing dependencies
@@ -230,7 +245,7 @@ dependency. Conflicting transitive sources fail instead of backtracking.
 
 ## Tools and editor support
 
-Run `cago setup` to prefetch Zig and check LLVM 18, clangd and Ninja.
+Run `cago setup` to prefetch Zig and check LLVM (22+ on Windows, 18 elsewhere), clangd and Ninja.
 On Ubuntu 24.04, missing tools trigger an APT download into the user cache.
 Cago uses the system package lists and extracts debs without sudo. Refresh
 the package lists if stale. Git, Bash, curl, flock, tar, xz and coreutils

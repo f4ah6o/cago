@@ -1,4 +1,18 @@
 set -euo pipefail
+case $(uname) in
+  MINGW*|MSYS*)
+    tools=(clang-format clang-tidy)
+    if [[ ${1:-} == setup ]]; then tools+=(clangd); fi
+    for tool in "${tools[@]}"; do
+      version=$("$tool" --version) || exit 1
+      if [[ ! $version =~ version[[:space:]]+([0-9]+) ]] || (( BASH_REMATCH[1] < 22 )); then
+        echo "Cago requires $tool 22 or later on Windows" >&2
+        exit 1
+      fi
+    done
+    command -v ninja >/dev/null || { echo 'Cago requires Ninja' >&2; exit 1; }
+    exit 0 ;;
+esac
 base=${XDG_CACHE_HOME:-"$HOME/.cache"}/cago
 root=$base/llvm18-$(uname -m)
 tools=(clang-format-18 clang-tidy-18 ninja)
@@ -9,7 +23,7 @@ ready() {
     done
 }
 if ready && [[ ${CAGO_FORCE_TOOLS:-0} != 1 ]]; then exit 0; fi
-if [[ $(uname) == Darwin ]]; then
+if [[ $(uname) != Linux ]]; then
     echo "Cago requires ${tools[*]} on PATH (LLVM 18)" >&2
     exit 1
 fi

@@ -12,8 +12,12 @@
 #include <regex>
 #include <set>
 #include <vector>
+#ifdef _WIN32
+#include "win.hpp"
+#else
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace quality {
 namespace fs = std::filesystem;
@@ -25,9 +29,9 @@ void check(bool ok, string why) {
 
 string load(const fs::path &p, size_t limit = 1 << 22) {
   check(!fs::is_symlink(p) && fs::is_regular_file(p) && fs::file_size(p) <= limit,
-        "unsupported input: " + p.string());
+        "unsupported input: " + p.generic_string());
   ifstream f(p, ios::binary);
-  check(f.good(), "cannot read " + p.string());
+  check(f.good(), "cannot read " + p.generic_string());
   return {istreambuf_iterator<char>(f), {}};
 }
 
@@ -36,10 +40,13 @@ void save(const fs::path &p, const string &data) {
   ofstream f(p, ios::binary);
   f << data;
   f.close();
-  check(f.good(), "cannot write " + p.string());
+  check(f.good(), "cannot write " + p.generic_string());
 }
 
 int execute(vector<string> args, const string &input, unsigned seconds = 0) {
+#ifdef _WIN32
+  int rc = win::run(args, nullptr, &input, seconds);
+#else
   FILE *stream = tmpfile();
   check(stream, "tmpfile failed");
   check(fwrite(input.data(), 1, input.size(), stream) == input.size(), "stdin write failed");
@@ -82,6 +89,7 @@ int execute(vector<string> args, const string &input, unsigned seconds = 0) {
   }
   if (timed_out) return 124;
   int rc = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+#endif
   check(rc < 125 || rc > 127, "runner failed or reserved exit code 125..127");
   return rc;
 }
@@ -165,9 +173,9 @@ int generate(const string &mode, const vector<string> &tests, const Options &opt
         auto dir = fs::path("target") / mode;
         check(!fs::is_symlink(dir), "output symlink");
         fs::create_directories(dir);
-        auto path = dir / (fs::path(exe).filename().string() + "-" + to_string(opt.seed) + "-" + to_string(i) + ".input");
+        auto path = dir / (fs::path(exe).filename().generic_string() + "-" + to_string(opt.seed) + "-" + to_string(i) + ".input");
         if (opt.replay.empty()) {
-          save(path.string() + ".original", data);
+          save(path.generic_string() + ".original", data);
           data = shorten(data, numeric, exe, rc, opt);
           save(path, data);
         } else path = opt.replay;
@@ -185,9 +193,17 @@ int generate(const string &mode, const vector<string> &tests, const Options &opt
 struct Scratch {
   fs::path path;
   Scratch() {
+#ifdef _WIN32
+    for (int i = 0; i < 32; ++i) {
+      path = fs::path("target") / ("mutant." + to_string(random_device{}()));
+      if (fs::create_directory(path)) return;
+    }
+    throw runtime_error("cannot create scratch");
+#else
     char dir[] = "target/mutant.XXXXXX";
     check(mkdtemp(dir), "cannot create scratch");
     path = dir;
+#endif
   }
   ~Scratch() { error_code ec; fs::remove_all(path, ec); }
 };
@@ -251,10 +267,10 @@ int mutate(const vector<string> &tests, const Options &opt) {
       return 1;
     }
   }
-  string original = fs::path(tests.front()).parent_path().string();
+  string original = fs::path(tests.front()).parent_path().generic_string();
   auto graph = load(original + "/build.ninja");
   Scratch tmp;
-  replace_all(graph, original, tmp.path.string());
+  replace_all(graph, original, tmp.path.generic_string());
   unsigned count = 0, killed = 0, survived = 0, invalid = 0, timed = 0;
   ostringstream report;
   const regex unit(R"(: (?:compile|c_compile) (src/[A-Za-z0-9_./-]+)\n)");
@@ -268,26 +284,26 @@ int mutate(const vector<string> &tests, const Options &opt) {
                       op == ">=" ? ">" : op == "&&" ? "||" : "&&";
       auto mutated = source;
       mutated.replace(pos, op.size(), change);
-      auto dest = tmp.path / ("case" + to_string(count++) + file.extension().string());
+      auto dest = tmp.path / ("case" + to_string(count++) + file.extension().generic_string());
       save(dest, mutated);
       auto plan = graph;
-      plan.replace(u->position(1), file.string().size(), dest.string() + "\n  source_dir = -iquote " + file.parent_path().string());
+      plan.replace(u->position(1), file.generic_string().size(), dest.generic_string() + "\n  source_dir = -iquote " + file.parent_path().generic_string());
       replace_all(plan, " -MD -MF", " $source_dir -MD -MF");
       auto ninja = tmp.path / "build.ninja";
       save(ninja, plan);
       string result = "survived";
-      if (execute({"ninja", "-f", ninja.string()}, "")) {
+      if (execute({"ninja", "-f", ninja.generic_string()}, "")) {
         invalid++;
         result = "invalid";
       } else {
         for (auto &test : tests) {
-          auto rc = trial((tmp.path / fs::path(test).filename()).string(), "", opt);
+          auto rc = trial((tmp.path / fs::path(test).filename()).generic_string(), "", opt);
           if (rc == 124 || rc == 137) { timed++; result = "timeout"; break; }
           if (rc) { killed++; result = "killed"; break; }
         }
         if (result == "survived") survived++;
       }
-      report << file.string() << ":" << 1 + std::count(source.begin(), source.begin() + pos, '\n')
+      report << file.generic_string() << ":" << 1 + std::count(source.begin(), source.begin() + pos, '\n')
              << " " << op << " -> " << change << " " << result << "\n";
     }
   }

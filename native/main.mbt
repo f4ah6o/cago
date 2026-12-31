@@ -29,8 +29,19 @@ fn prepare(mode : String) -> Unit {
 
 extern "C" fn self_path() -> Bytes = "cago_self"
 
+extern "C" fn windows_argc() -> Int = "cago_windows_argc"
+
+extern "C" fn windows_arg(index : Int) -> Bytes = "cago_windows_arg"
+
 fn main {
-  let argv = @env.args()
+  let argc = windows_argc()
+  let windows = argc > 0
+  let argv = if windows {
+    let args : Array[String] = []
+    for i in 0..<argc { args.push(try! @utf8.decode(windows_arg(i))) }
+    args
+  } else { @env.args() }
+  let suffix = if windows { "" } else { "-18" }
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
@@ -47,11 +58,11 @@ fn main {
     if cmd == "setup" {
       let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
       run([zig, "version"])
-      for tool in ["clang-format-18", "clang-tidy-18", "clangd-18", "ninja"] {
+      for tool in ["clang-format" + suffix, "clang-tidy" + suffix, "clangd" + suffix, "ninja"] {
         run([tool, "--version"])
       }
     } else {
-      let args = ["clangd-18"]
+      let args = ["clangd" + suffix]
       for j in 2..<argv.length() { args.push(argv[j]) }
       run(args)
     }
@@ -139,6 +150,7 @@ fn main {
   if triple != "" && (profile == "coverage" || profile == "sanitize") {
     stop("instrumentation requires native tests")
   }
+  let win_target = triple.has_suffix("-windows-gnu") || (windows && triple == "")
   let helper = [tool, cmd, if profile == "rapid" { "rapid" } else { opt }, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()
   let meta = rows[0].split(" ").map(s => s.to_owned()).collect()
@@ -192,7 +204,7 @@ fn main {
       archives.push(pair[1])
       outputs[pair[1]] = pair[2]
     } else if pair[0] == "defines" || pair[0] == "unix_defines" {
-      if pair[0] == "defines" || !triple.has_suffix("-windows-gnu") {
+      if pair[0] == "defines" || !win_target {
         defines[pair[1]] = defines.get(pair[1]).unwrap_or("") + " -D" + pair[2]
       }
     } else if pair[0] == "vendor" {
@@ -208,7 +220,7 @@ fn main {
   }
   if files.is_empty() { stop("no C or C++ files") }
   prepare("build")
-  let fmt = ["clang-format-18", "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
+  let fmt = ["clang-format" + suffix, "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
   if cmd == "fmt" && opt == "" { fmt.push("-i") } else {
     fmt.push("--dry-run")
     fmt.push("--Werror")
@@ -251,7 +263,7 @@ fn main {
     let language = if roles[idx] == "header" {
       if is_c { "-xc-header" } else { "-xc++-header" }
     } else if is_c { "-xc" } else { "-xc++" }
-    let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
+    let tidy = ["clang-tidy" + suffix, "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
     if sdk != "" {
       tidy.push("-isysroot")
       tidy.push(sdk)
@@ -271,7 +283,7 @@ fn main {
     run(tidy)
   }
   let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
-  run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
+  run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^([A-Za-z]:/)?[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
   if triple != "" {
     flags.push("-target")
     flags.push(triple)
@@ -293,7 +305,7 @@ fn main {
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
-  run(["mkdir", "-p", dir])
+  run(["bash", "-c", "mkdir -p " + dir])
   let graph = [
     "builddir = " + dir,
     "rule compile",
@@ -309,7 +321,7 @@ fn main {
     "  depfile = $out.d",
     "  deps = gcc",
     "rule archive",
-    "  command = rm -f $out && " + zig + " ar rcs $out $in",
+    "  command = " + (if windows { "cmd /c if exist $out del /q $out & " } else { "rm -f $out && " }) + zig + " ar rcs $out $in",
     "rule link",
     "  command = " + compiler + " $in -o $out" + link,
   ]
@@ -371,12 +383,12 @@ fn main {
   if testing {
     if tests.is_empty() { stop("no tests found in " + suite) }
     for i in 0..<tests.length() {
-      let exe = dir + "/test" + i.to_string() + (if triple.has_suffix("-windows-gnu") { ".exe" } else { "" })
+      let exe = dir + "/test" + i.to_string() + (if win_target { ".exe" } else { "" })
       graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" "))
       programs.push(exe)
     }
   } else if cmd != "lint" && cmd != "check" {
-    let exe = out + "/" + meta[0] + (if triple.has_suffix("-windows-gnu") { ".exe" } else { "" })
+    let exe = out + "/" + meta[0] + (if win_target { ".exe" } else { "" })
     graph.push("build " + exe + ": link " + mains.join(" ") + " " + common.join(" "))
     programs.push(exe)
   }
