@@ -38,10 +38,25 @@ extern "C" fn windows_argc() -> Int = "cago_windows_argc"
 extern "C" fn windows_arg(index : Int) -> Bytes = "cago_windows_arg"
 
 fn ninja_quote(s : String, windows : Bool) -> String {
-  let escaped = s.split("$").map(p => p.to_owned()).collect().join("$$")
   if windows {
-    "\"" + escaped + "\""
+    let mut out = "\""
+    let mut slashes = 0
+    for c in s {
+      if c == '\\' {
+        slashes = slashes + 1
+        continue
+      }
+      if c == '"' {
+        for _ in 0..<(slashes + 1) { out = out + "\\" }
+      }
+      for _ in 0..<slashes { out = out + "\\" }
+      slashes = 0
+      out = out + (if c == '$' { "$$" } else { c.to_string() })
+    }
+    for _ in 0..<(2 * slashes) { out = out + "\\" }
+    out + "\""
   } else {
+    let escaped = s.split("$").map(p => p.to_owned()).collect().join("$$")
     "'" + escaped.split("'").map(p => p.to_owned()).collect().join("'\\''") + "'"
   }
 }
@@ -373,23 +388,37 @@ fn main {
       }
     }
     let dep_flags : Array[String] = []
-    for flag in tidy_base_flags {
-      let f = if is_c && flag == tidy_base_flags[0] { "-std=c17" } else { flag }
+    let mut j = 0
+    while j < tidy_base_flags.length() {
+      let f = if is_c && j == 0 { "-std=c17" } else { tidy_base_flags[j] }
       tidy_flags.push(f)
-      if !f.has_prefix("-W") && !f.has_prefix("-O") && f != "-g" {
+      if f == "-isystem" && j + 1 < tidy_base_flags.length() {
+        j = j + 1
+        tidy_flags.push(tidy_base_flags[j])
+        dep_flags.push("-I" + tidy_base_flags[j])
+      } else if !f.has_prefix("-W") && !f.has_prefix("-O") && f != "-g" {
         dep_flags.push(f)
       }
+      j = j + 1
     }
     for path in pinned {
       tidy_flags.push("-isystem")
       tidy_flags.push(path)
-      dep_flags.push("-isystem")
-      dep_flags.push(path)
+      dep_flags.push("-I" + path)
     }
     if testing && roles[idx] == suite {
-      for flag in kitflags {
-        tidy_flags.push(flag)
-        dep_flags.push(flag)
+      let mut k = 0
+      while k < kitflags.length() {
+        let kf = kitflags[k]
+        tidy_flags.push(kf)
+        if kf == "-isystem" && k + 1 < kitflags.length() {
+          k = k + 1
+          tidy_flags.push(kitflags[k])
+          dep_flags.push("-I" + kitflags[k])
+        } else {
+          dep_flags.push(kf)
+        }
+        k = k + 1
       }
     }
     if triple != "" {

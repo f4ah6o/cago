@@ -757,7 +757,12 @@ int tidy_unit(int argc, char **argv) {
   require(regex_match(stamp, regex("target/[A-Za-z0-9_./-]+")) && stamp.find("..") == string::npos,
           "invalid tidy stamp");
   require(depfile == stamp + ".d", "invalid tidy depfile");
-  require(!fs::is_symlink(stamp) && !fs::is_symlink(depfile), "tidy symlink");
+  Path walk;
+  for (const auto &part : Path(stamp)) {
+    walk /= part;
+    require(!fs::is_symlink(walk), "tidy symlink");
+  }
+  require(!fs::is_symlink(depfile) && !fs::is_symlink(input), "tidy symlink");
   require(lang == "-xc" || lang == "-xc++" || lang == "-xc-header" || lang == "-xc++-header",
           "invalid tidy language");
   require(tidy_bin == "clang-tidy" || tidy_bin == "clang-tidy-18", "invalid tidy binary");
@@ -786,6 +791,7 @@ int tidy_unit(int argc, char **argv) {
   bool is_c = (lang == "-xc" || lang == "-xc-header");
   vector<string> dep_cmd{zig, is_c ? "cc" : "c++", "-MM", "-MT", stamp, "-MF", depfile, lang};
   for (int i = sep2 + 1; i < argc; ++i) dep_cmd.push_back(argv[i]);
+  dep_cmd.push_back("--");
   dep_cmd.push_back(input);
   if (int rc = run_tool(dep_cmd, false)) {
     cleanup();

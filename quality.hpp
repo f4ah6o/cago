@@ -338,6 +338,14 @@ int mutate(const vector<string> &tests, const Options &opt) {
     if (count >= opt.limit) break;
     fs::path file = u.src;
     if (file.stem() == "main") continue;
+    bool linked = false;
+    for (const auto &le : links) {
+      if (find(le.inputs.begin(), le.inputs.end(), u.obj) != le.inputs.end()) {
+        linked = true;
+        break;
+      }
+    }
+    if (!linked) continue;
     auto source = load(file);
     for (size_t pos : operators(source, opt.limit - count)) {
       auto op = source.substr(pos, 2);

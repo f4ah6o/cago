@@ -58,6 +58,8 @@ printf '#pragma once\nint answer();\ninline int *bad_ptr() { return 0; }\n' > ve
 if "$cli" build > "$work/tidy_fail" 2>&1; then echo "unexpected success: header lint" >&2; exit 1; fi
 grep 'modernize-use-nullptr' "$work/tidy_fail"
 test ! -e target/debug/hello
+reject "$cli" build
+test ! -e target/debug/hello
 printf '#pragma once\nint answer();\n' > vendor/math/include/answer.hpp
 "$cli" build
 sleep 1
@@ -72,6 +74,7 @@ printf '#include "answer.hpp"\nint equal(int a, int b);\nint extra();\nint main(
 "$cli" test
 "$cli" mutate --limit 1 > "$work/mutate_out" 2>&1
 grep 'killed=1 survived=0' target/mutation.txt
+grep 'case0' "$work/mutate_out"
 if grep -E 'math\.cpp|extra\.cpp' "$work/mutate_out"; then
   echo "unexpected recompile during mutate" >&2
   exit 1
