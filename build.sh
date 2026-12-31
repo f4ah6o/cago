@@ -20,6 +20,7 @@ fi
 } > target/native/doctest.inc
 { echo 'R"INDEX('; cat registry/index.toml; echo ')INDEX"'; } > target/native/index.inc
 if [[ $(uname) == Darwin ]]; then
+  [[ $(uname -m) == arm64 ]] || { echo "Building Cago on macOS requires Apple Silicon" >&2; exit 1; }
   zig=$(bash zig.sh)
   toml=target/native/toml
   rev=30172438cee64926dc41fdd9c11fb3ba5b2ba9de

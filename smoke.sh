@@ -58,6 +58,9 @@ grep 'math.cpp' "$work/rebuilt"
 grep 'main.cpp' "$work/rebuilt"
 "$cli" build --locked
 reject "$cli" run --target aarch64-linux-musl
+reject "$cli" build --target x86_64-macos
+reject "$cli" test --no-run --target x86_64-macos
+reject "$cli" pbt --no-run --target x86_64-macos
 "$cli" build --locked --target aarch64-linux-musl
 readelf -h target/aarch64-linux-musl/debug/hello | grep AArch64
 printf '\n[dependencies]\nhello={path="../.."}\n' >> vendor/math/Cago.toml

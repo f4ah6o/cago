@@ -125,7 +125,7 @@ fn main {
     } else if flag == "--target" && ["build", "test", "pbt"].contains(cmd) && triple == "" && i + 1 < argv.length() {
       i = i + 1
       triple = argv[i]
-      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu", "aarch64-windows-gnu", "x86_64-macos", "aarch64-macos"].contains(triple) {
+      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu", "aarch64-windows-gnu", "aarch64-macos"].contains(triple) {
         stop("unsupported target")
       }
     } else if opt == "" && flag == (if cmd == "fmt" { "--check" } else { "--release" }) {

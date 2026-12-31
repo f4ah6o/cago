@@ -13,7 +13,7 @@ toml++ checkout and the native MoonBit linker. Provide Ninja,
 `clang-format-18` and `clang-tidy-18` on PATH. The darwin CI job shows
 a Python venv setup for those binaries. Only `setup` and `clangd` also
 require `clangd-18`. The Ubuntu instrumentation profiles are unavailable.
-Intel macOS and Windows are cross-build destinations, not tested CLI hosts.
+Windows is a cross-build destination. macOS requires Apple Silicon for both the host and target.
 
 ### First project
 
@@ -122,8 +122,8 @@ ASCII paths without spaces. Registry lookups use local or bundled metadata.
 
 ## Zig
 
-Cago selects Zig 0.14.1 from PATH or downloads the official Linux or macOS x86_64
-or aarch64 archive on first compilation. SHA-256 is pinned in zig.sh from
+Cago selects Zig 0.14.1 from PATH or downloads the official Linux x86_64
+or aarch64 archive, or the Apple Silicon macOS archive on first compilation. SHA-256 is pinned in zig.sh from
 https://ziglang.org/download/index.json and checked before extraction to
 the user cache. Set CAGO_OFFLINE=1 to prohibit downloads. On hosts other than Ubuntu 24.04, LLVM 18 and Ninja
 must already be installed.
@@ -146,7 +146,7 @@ when network access must be disabled.
 
 Run `cago build --release --target aarch64-linux-musl`. Artifacts go in
 target/TRIPLE/PROFILE. Also accepted are x86_64-linux-musl, aarch64-linux-gnu
-plus x86_64 and aarch64 with either -windows-gnu or -macos.
+plus x86_64-windows-gnu, aarch64-windows-gnu and aarch64-macos.
 Lint uses host headers. Use `cago test --no-run --target aarch64-macos` or
 `cago pbt --no-run --target x86_64-windows-gnu` to build test binaries for
 another machine. Cago prints their paths and skips execution. Run them on
