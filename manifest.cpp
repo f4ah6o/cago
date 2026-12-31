@@ -276,6 +276,32 @@ struct Resolver {
   set<string> resolving, outputs;
   vector<string> link_order;
   map<string, string> resolved;
+  string root_name;
+  map<string, string> node_label;
+  map<string, vector<string>> tree_edges;
+
+  void walk_tree(const string &node, const string &prefix, set<string> &expanded) const {
+    auto it = tree_edges.find(node);
+    if (it == tree_edges.end()) return;
+    const auto &kids = it->second;
+    for (size_t i = 0; i < kids.size(); ++i) {
+      bool last = (i + 1 == kids.size());
+      const string &child = kids[i];
+      bool dup = !expanded.insert(child).second;
+      auto lit = node_label.find(child);
+      string label = lit != node_label.end() ? lit->second : child;
+      cout << prefix << (last ? "`-- " : "|-- ") << label << (dup ? " (*)" : "") << "\n";
+      if (!dup) walk_tree(child, prefix + (last ? "    " : "|   "), expanded);
+    }
+  }
+
+  void print_tree() const {
+    auto it = node_label.find(root_name);
+    cout << (it != node_label.end() ? it->second : root_name) << "\n";
+    set<string> expanded;
+    expanded.insert(root_name);
+    walk_tree(root_name, "", expanded);
+  }
 
   void library(string name, const toml::table *requested) {
     validate(name);
@@ -361,6 +387,7 @@ struct Resolver {
     }
     require(!packages.count(name) && outputs.insert(output).second, "conflicting package or archive " + name);
     resolved[name] = identity;
+    node_label[name] = name + " v" + ver + " (recipe)";
     lock << "[edge.build]\n" << normalized.str() << "\n";
     for (auto key : {"defines", "unix_defines"}) {
       for (auto &def : list(key)) {
@@ -416,6 +443,7 @@ struct Resolver {
     }
     for (auto &child : children) {
       lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << child << "\"\n";
+      tree_edges[name].push_back(child);
       library(child, nullptr);
     }
     resolving.erase(name);
@@ -510,6 +538,8 @@ struct Resolver {
     require(lang == "c++17" || lang == "c++20" || lang == "c++23", "invalid edition");
     if (expected.empty()) {
       edition = lang;
+      root_name = name;
+      node_label[name] = name + " (" + lang + ")";
       rows << name << " " << lang << "\n";
     } else require(name == expected && lang == edition, "dependency name or edition mismatch");
     if (!packages.emplace(name, root).second) {
@@ -530,6 +560,7 @@ struct Resolver {
       string url = (*spec)["git"].value_or(std::string{});
       string rev = (*spec)["rev"].value_or(std::string{});
       lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << dep << "\"\n";
+      tree_edges[name].push_back(dep);
       if (spec->contains("recipe")) {
         library(dep, spec);
         continue;
@@ -537,6 +568,7 @@ struct Resolver {
       require(!compiled.count(dep), "conflicting package " + dep);
       if (spec->size() == 1 && regex_match(path, regex("[A-Za-z0-9_./-]+")) && path[0] != '/') {
         lock << "path = \"" << path << "\"\n";
+        node_label.emplace(dep, dep + " (path: " + path + ")");
         visit(root / path, dep, boundary, external);
       } else {
         bool header_only = spec->contains("headers");
@@ -565,6 +597,13 @@ struct Resolver {
         require(!fs::is_symlink("target/git") && !fs::is_symlink(dest), "git cache symlink");
         checkout(url, rev, dest);
         lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
+        if (spec->contains("version")) {
+          node_label.emplace(dep, dep + " v" + (*spec)["version"].value_or(string{}) +
+                                      (header_only ? " (headers)" : ""));
+        } else {
+          node_label.emplace(dep, dep + " (git: " + rev.substr(0, 7) +
+                                      (header_only ? ", headers" : "") + ")");
+        }
         if (header_only) {
           add_headers(dep, dest, (*spec)["headers"].value_or(string{}));
         } else {
@@ -579,7 +618,8 @@ struct Resolver {
 void workspace(int argc, char **argv) {
   require(argc >= 3, "missing workspace command");
   string cmd(argv[2]);
-  require(cmd == "build" || cmd == "check" || cmd == "test" || cmd == "fmt" || cmd == "lint",
+  require(cmd == "build" || cmd == "check" || cmd == "test" || cmd == "fmt" || cmd == "lint" ||
+              cmd == "verify",
           "unsupported workspace command");
   auto doc = toml::parse_file("Cago.toml");
   auto members = doc["workspace"]["members"].as_array();
@@ -819,7 +859,23 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   string opt(argv[2]);
   if (cmd == "new") init(opt, true);
   else if (cmd == "init") init(fs::current_path().filename().string(), false);
-  else if (cmd == "graph") {
+  else if (cmd == "clean") {
+    require(fs::exists("Cago.toml") && !fs::is_symlink("Cago.toml"), "missing Cago.toml");
+    if (fs::exists("target")) {
+      require(fs::is_directory("target"), "target is not a directory");
+      fs::remove_all("target");
+    }
+  } else if (cmd == "tree") {
+    Resolver r;
+    r.writing = false;
+    r.lock << "version = 1\n";
+    r.visit(fs::current_path(), "", fs::current_path(), false);
+    require(!fs::is_symlink("Cago.lock"), "lockfile symlink");
+    if (string(argv[3]) == "locked") {
+      require(read_file("Cago.lock") == r.lock.str(), "stale Cago.lock");
+    }
+    r.print_tree();
+  } else if (cmd == "graph") {
     require(regex_match(opt, regex("target/[A-Za-z0-9_./-]+")) && opt.find("..") == string::npos,
             "invalid graph path");
     write_file(opt, argv[3]);
