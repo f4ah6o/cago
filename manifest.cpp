@@ -385,7 +385,7 @@ struct Resolver {
           bool callback = kind == "fuzz" && source.find("LLVMFuzzerTestOneInput") != string::npos;
           if (kind == suite) {
             if (callback) kits.insert("libfuzzer");
-            if (wrapped && kits.insert(hit[1].str()).second) prepare_kit(hit[1].str());
+            if (wrapped && kits.insert(hit[1].str()).second) prepare_kit(hit[1].str(), rows);
           } else if (wrapped || callback || kind == "benches") {
             role = "deferred";
           }
@@ -637,6 +637,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
     write_file(opt, argv[3]);
   } else {
     Resolver r;
+    if (cmd == "pbt" && opt == "rapid") r.kits.insert("property");
     r.suite = cmd == "bench" ? "benches" : cmd == "pbt" ? "properties" :
               cmd == "fuzz" ? "fuzz" : (cmd == "test" || cmd == "mutate") ? "tests" : "";
     r.writing = cmd == "fmt" && opt.empty();
@@ -650,6 +651,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
       write_file("Cago.lock.tmp", r.lock.str());
       fs::rename("Cago.lock.tmp", "Cago.lock");
     }
+    if (cmd == "pbt" && opt == "rapid") prepare_kit("property", r.rows);
     r.emit_headers();
     for (auto it = r.link_order.rbegin(); it != r.link_order.rend(); ++it) r.rows << "archive " << *it << "\n";
     cout << r.rows.str();

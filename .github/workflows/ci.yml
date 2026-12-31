@@ -1,20 +1,37 @@
-name: Zig qualification
+name: strict
 on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  probe:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [smoke, recipes, static, quality, unit, cpp, advanced]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
       - run: |
-          Z=$(bash zig.sh)
-          echo 'int main(int n, char **v) {return v[n][n]/n;}' > a.cpp
-          for args in '-fsanitize=address,undefined' '-Xclang -fsanitize=address,undefined' '-fsanitize=fuzzer-no-link,address,undefined' '-fprofile-instr-generate -fcoverage-mapping' '-Xclang -fprofile-instrument=clang -Xclang -fcoverage-mapping'; do
-            echo "$args"
-            "$Z" c++ -O0 $args -c a.cpp -o a.o && nm a.o | grep -E 'asan|ubsan|prf|cov|profc|profile' | head -25 || true
-          done
+          sudo apt-get update
+          sudo apt-get install -y libtomlplusplus-dev
+          set -o pipefail
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          export PATH=$HOME/.moon/bin:$PATH
-          CC="$Z cc" moon build --target native --release --dry-run | head -12 || true
-          ls -l ~/.moon/lib/runtime | head -30
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - run: bash build.sh
+      - run: CAGO_FORCE_TOOLS=1 ./cago setup
+      - run: CAGO_OFFLINE=1 CAGO_FORCE_TOOLS=1 ./cago setup
+      - run: |
+          case "${{ matrix.suite }}" in
+            unit|cpp|advanced) bash integration.sh "${{ matrix.suite }}" ;;
+            *) bash "${{ matrix.suite }}.sh" ;;
+          esac
+      - if: matrix.suite == 'advanced'
+        run: |
+          ./cago new cross
+          cd cross
+          for arch in x86_64 aarch64; do
+            ../cago build --target "$arch-macos"
+            file "target/$arch-macos/debug/cross" | grep Mach-O
+            ../cago build --target "$arch-windows-gnu"
+            file "target/$arch-windows-gnu/debug/cross.exe" | grep PE32
+          done

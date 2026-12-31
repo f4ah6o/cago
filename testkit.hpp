@@ -5,7 +5,7 @@ static const char *doctest_header =
 #include "target/native/doctest.inc"
 ;
 
-void prepare_kit(const string &kit) {
+void prepare_kit(const string &kit, ostream &rows) {
   const Path dir = "target/testkit/include/cago";
   for (Path p : {Path("target/testkit"), Path("target/testkit/include"), dir})
     require(!fs::is_symlink(p), "test toolkit symlink");
@@ -37,8 +37,33 @@ void prepare_kit(const string &kit) {
          "src/include/nanobench.h\"\nvoid benchmark(ankerl::nanobench::Bench&);\n"
          "int main() { ankerl::nanobench::Bench bench; benchmark(bench); }\n");
   } else if (kit == "gtest") {
+    const string rev = "b514bdc898e2951020cbdca1304b75f5950d1f59";
+    dependency("google/googletest", rev);
+    const string root = "target/testkit/" + rev + "/";
+    for (string sub : {"googletest", "googlemock"}) {
+      rows << "kitinclude " << root << sub << "/include\n";
+      rows << "kitroot " << root << sub << "\n";
+    }
+    for (string file : {"googletest/src/gtest-all.cc", "googlemock/src/gmock-all.cc",
+                        "googletest/src/gtest_main.cc"})
+      rows << "kitsrc " << root << file << "\n";
     emit("gtest.hpp", "#pragma once\n#include <gtest/gtest.h>\n#include <gmock/gmock.h>\n");
   } else if (kit == "property") {
+    const string rev = "2c3c4365aca21ef4e612768fdc95b1ce8b39a651";
+    dependency("emil-e/rapidcheck", rev);
+    const string root = "target/testkit/" + rev + "/";
+    rows << "kitinclude " << root << "include\n";
+    set<string> sources;
+    for (auto &entry : fs::recursive_directory_iterator(root + "src")) {
+      require(!entry.is_symlink(), "unsafe RapidCheck source");
+      if (entry.is_regular_file() && entry.path().extension() == ".cpp") {
+        auto path = entry.path().generic_string();
+        require(regex_match(path, regex("[A-Za-z0-9_./-]+")), "unsupported toolkit path");
+        sources.insert(path);
+      }
+    }
+    require(!sources.empty(), "missing RapidCheck sources");
+    for (auto &path : sources) rows << "kitsrc " << path << "\n";
     emit("property.hpp", "#pragma once\n#include <rapidcheck.h>\n"
          "#define CAGO_PROPERTY(name, ...) int main() { return rc::check(name, __VA_ARGS__) ? 0 : 1; }\n");
   }

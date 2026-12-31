@@ -15,7 +15,7 @@ if [[ $action == prepare ]]; then
     trap 'rm -rf "$tmp"' EXIT
     (
       cd "$tmp"
-      packages=(clang-18 libclang-rt-18-dev llvm-18 libclang-common-18-dev librapidcheck-dev libgtest-dev libgmock-dev)
+      packages=(clang-18 libclang-rt-18-dev llvm-18 libclang-common-18-dev)
       apt-get -s --no-install-recommends install "${packages[@]}" > plan
       mapfile -t extra < <(awk '/^Inst / {print $2}' plan)
       apt-get -o APT::Get::AllowUnauthenticated=false download "${packages[@]}" "${extra[@]}" >&2
