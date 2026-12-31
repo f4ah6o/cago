@@ -12,10 +12,10 @@ jobs:
           export PATH="$HOME/.moon/bin:$PATH"
           sed -i '/^g++/,$d' build.sh
           bash build.sh || true
-          moon build --target native --release --dry-run | grep -E 'link-core|native.c' | cut -c1-500
-          moon build --target native --release || :
-          find _build -name '*.c'
-          nm ~/.moon/lib/libmoonbitrun.o | grep ' T ' | head -30
-          grep -nE 'main\(|init\(|_WIN32|ALLOCATOR|backtrace' ~/.moon/lib/runtime/runtime.c | head -40
-          head -35 ~/.moon/lib/runtime/env.c
-          tail -35 $(find _build -name native.c | head -1)
+          moon build --target native --release --dry-run | grep '^moonc ' | sed "s|\\\$MOON_HOME|$HOME/.moon|g" > /tmp/gen
+          head -c 300 /tmp/gen
+          tail -c 600 /tmp/gen
+          bash -e /tmp/gen
+          z=$(bash zig.sh)
+          echo 'void cago_arg(){} void cago_exec(){} void cago_tools(){} void cago_self(){}' > /tmp/stub.c
+          "$z" cc -target x86_64-windows-gnu -O1 -fwrapv -fno-strict-aliasing -DMOONBIT_ALLOCATOR=MOONBIT_ALLOCATOR_SYSTEM -I"$HOME/.moon/include" _build/native/release/build/native/native.c ~/.moon/lib/runtime/{env,runtime,utf,backtrace}.c /tmp/stub.c -o /tmp/cago.exe
