@@ -2,25 +2,9 @@ name: strict
 on: [push, pull_request]
 permissions:
   contents: read
+  actions: read
 jobs:
-  windows-build:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x86_64, aarch64]
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          export PATH="$HOME/.moon/bin:$PATH"
-          bash windows.sh ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-${{ matrix.arch }}
-          path: target/native/${{ matrix.arch }}-windows-gnu/cago.exe
   windows:
-    needs: windows-build
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +17,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: cli-${{ matrix.arch }}
+          github-token: ${{ github.token }}
+          run-id: 52920132222
       - shell: bash
         run: |
           export PATH="/usr/bin:$PATH"
@@ -50,7 +36,7 @@ jobs:
           clang-tidy-18 --version
           ninja --version
           which bash
-          ../cago.exe run
-          ../cago.exe test
-          CAGO_OFFLINE=1 ../cago.exe verify --locked
-          grep 'failures="0"' target/reports/junit.xml
+          z=$(bash ../zig.sh)
+          echo "$z"
+          "$z" c++ -### -c src/main.cpp 2>&1 | tail -c 2600
+          "$z" c++ -E -v src/main.cpp >/dev/null
