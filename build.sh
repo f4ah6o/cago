@@ -29,7 +29,7 @@ if [[ $(uname) == Darwin ]]; then
   fi
   git -C "$toml" checkout -q --detach "$rev"
   sdk=$(xcrun --show-sdk-path)
-  "$zig" c++ -std=c++17 -O2 -Wall -Wextra -Werror -nostdinc++ -I "$sdk/usr/include/c++/v1" -isystem "$toml/include" -c manifest.cpp -o target/native/manifest.o
+  "$zig" c++ -mmacosx-version-min=15.0 -std=c++17 -O2 -Wall -Wextra -Werror -nostdinc++ -I "$sdk/usr/include/c++/v1" -isystem "$toml/include" -c manifest.cpp -o target/native/manifest.o
   stage=$(mktemp -d target/native/moon.XXXXXX)
   trap 'rm -rf "$stage"' EXIT
   cp moon.mod "$stage/"

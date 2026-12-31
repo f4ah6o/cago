@@ -16,6 +16,7 @@ require `clangd-18`. The Ubuntu instrumentation profiles are unavailable.
 Intel macOS and Windows are cross-build destinations, not tested CLI hosts.
 
 ### First project
+
 1. Run `cago new hello` and `cd hello`, or use `cago init` in an empty directory.
 2. Write C++ in src/main.cpp and additional translation units under src.
    Put public headers in include. Select c++17, c++20 or c++23 in Cago.toml.
