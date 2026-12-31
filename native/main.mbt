@@ -125,7 +125,7 @@ fn main {
     } else if flag == "--target" && ["build", "test", "pbt"].contains(cmd) && triple == "" && i + 1 < argv.length() {
       i = i + 1
       triple = argv[i]
-      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu", "aarch64-windows-gnu", "x86_64-macos", "aarch64-macos"].contains(triple) {
+      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu", "aarch64-windows-gnu", "aarch64-macos"].contains(triple) {
         stop("unsupported target")
       }
     } else if opt == "" && flag == (if cmd == "fmt" { "--check" } else { "--release" }) {
@@ -237,6 +237,7 @@ fn main {
     run(["bash", "-c", testkit_script(), "kit", "prepare"])
 
   }
+  let sdk = invoke(["bash", "-c", "if [[ $(uname) == Darwin ]]; then xcrun --show-sdk-path; fi"], true).trim().to_owned()
   let mut c_only = files.any(path => path.has_suffix(".c"))
   for idx in 0..<files.length() {
     if roles[idx] != "deferred" && roles[idx] != "header" && !files[idx].has_suffix(".c") {
@@ -251,6 +252,14 @@ fn main {
       if is_c { "-xc-header" } else { "-xc++-header" }
     } else if is_c { "-xc" } else { "-xc++" }
     let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
+    if sdk != "" {
+      tidy.push("-isysroot")
+      tidy.push(sdk)
+      if !is_c {
+        tidy.push("-isystem")
+        tidy.push(sdk + "/usr/include/c++/v1")
+      }
+    }
     for flag in flags { tidy.push(if is_c && flag == flags[0] { "-std=c17" } else { flag }) }
     for path in pinned {
       tidy.push("-isystem")

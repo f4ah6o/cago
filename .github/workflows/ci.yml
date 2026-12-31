@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-macos, aarch64-macos, x86_64-windows-gnu, aarch64-windows-gnu]
+        target: [aarch64-macos, x86_64-windows-gnu, aarch64-windows-gnu]
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -59,7 +59,6 @@ jobs:
       matrix:
         include:
           - { os: macos-15, target: aarch64-macos }
-          - { os: macos-15-intel, target: x86_64-macos }
           - { os: windows-2025, target: x86_64-windows-gnu }
           - { os: windows-11-arm, target: aarch64-windows-gnu }
     runs-on: ${{ matrix.os }}
@@ -77,3 +76,25 @@ jobs:
           ./cross.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./test0.exe
+  darwin:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          python3 -m venv "$RUNNER_TEMP/llvm"
+          source "$RUNNER_TEMP/llvm/bin/activate"
+          pip install clang-format==18.1.8 clang-tidy==18.1.8 ninja
+          for t in clang-format clang-tidy; do ln -s "$VIRTUAL_ENV/bin/$t" "$VIRTUAL_ENV/bin/$t-18"; done
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - run: bash build.sh
+      - run: |
+          ./cago new hello
+          cd hello
+          ../cago run
+          ../cago test
+          CAGO_OFFLINE=1 ../cago verify --locked
+          grep 'failures="0"' target/reports/junit.xml
+      - run: bash quality.sh
+      - run: bash integration.sh frameworks

@@ -1,4 +1,5 @@
 set -euo pipefail
+if [[ $(uname) == Darwin ]]; then sha256sum() { shasum -a 256 "$@"; }; fi
 ninja=ninja
 if [[ -n ${CAGO_PRIVATE_TOOLS:-} ]]; then
     ninja="$CAGO_PRIVATE_TOOLS/usr/bin/ninja"
@@ -20,6 +21,8 @@ if [[ $dir == . ]]; then
     fi
     mark=$(mktemp target/.dbstamp.XXXXXX)
     sha256sum < "$tmp" > "$mark"
-    mv -T "$mark" "$stamp"
+    [[ ! -d "$stamp" ]] || exit 1
+    mv "$mark" "$stamp"
 fi
-mv -T "$tmp" "$dest"
+[[ ! -d "$dest" ]] || exit 1
+mv "$tmp" "$dest"
