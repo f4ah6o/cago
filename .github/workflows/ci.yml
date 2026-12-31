@@ -166,3 +166,21 @@ jobs:
           if ../cago.exe pbt --cases 1 --timeout 1 > timed.log 2>&1; then exit 1; fi
           /usr/bin/cat timed.log
           /usr/bin/grep 'exit=124' timed.log
+          gitroot=$(/usr/bin/cygpath -u "$(/usr/bin/cygpath -w /)")
+          export PATH="$PATH:$gitroot/cmd:$gitroot/mingw64/bin:$gitroot/clangarm64/bin"
+          if [[ -f "$gitroot/usr/bin/openssl.exe" ]]; then
+            /usr/bin/cp "$gitroot/usr/bin/openssl.exe" "$gitroot"/usr/bin/msys-*.dll "$tools/"
+          fi
+          git --version
+          openssl version
+          /usr/bin/cat > properties/input.cpp <<'CPP'
+          #include <cago/property.hpp>
+          CAGO_PROPERTY("identity", [](int x) { RC_ASSERT(x + 0 == x); })
+          CPP
+          ../cago.exe fmt
+          ../cago.exe pbt --cases 12 --seed 7
+          CAGO_OFFLINE=1 ../cago.exe pbt --cases 12 --seed 7
+          ../cago.exe add sqlite
+          CAGO_OFFLINE=1 ../cago.exe fmt --check
+          for f in target/amalgamation/*/sqlite3.c; do echo dirty >> "$f"; done
+          if CAGO_OFFLINE=1 ../cago.exe fmt --check; then exit 1; fi

@@ -238,7 +238,9 @@ fn main {
     if runner.contains("--replay") || runner.contains("--limit") || runner.contains("--timeout") {
       stop("this backend supports --cases and --seed")
     }
-    run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
+    if windows { run([":windows", "validate", cases, seed]) } else {
+      run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
+    }
   }
   let host = profile == "coverage" || profile == "sanitize" || profile == "libfuzzer"
   if !kits.is_empty() {
@@ -412,6 +414,12 @@ fn main {
   run(["ninja", "-f", path])
   if no_run {
     for exe in programs { println(exe) }
+    return
+  }
+  if windows && profile == "rapid" {
+    let args = [":windows", "rapid", seed, cases]
+    for exe in programs { args.push(exe) }
+    run(args)
     return
   }
   if windows && cmd == "test" {
