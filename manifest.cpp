@@ -53,8 +53,9 @@ void init(string name, bool create) {
     fs::current_path(name);
   }
   require(!fs::exists("Cago.toml") && !fs::exists("src/main.cpp") && !fs::is_symlink("src") &&
-              !fs::is_symlink("tests"),
-          "project already exists or unsafe src");
+              !fs::is_symlink("tests") && (!fs::exists("tests") || fs::is_directory("tests")) &&
+              !fs::is_symlink("tests/example.cpp"),
+          "project already exists or unsafe directory");
   fs::create_directory("src");
   write_file("Cago.toml", "[package]\nname = \"" + name + "\"\nedition = \"c++20\"\n");
   write_file("src/main.cpp", "#include <cstdio>\n\nint main() { std::puts(\"Hello, Cago!\"); }\n");
@@ -889,6 +890,7 @@ $exe.Replace('\','/')
     return 0;
   }
   if (op == "report") {
+    require(args.size() >= 3 && (args.size() - 3) % 2 == 0, "invalid report arguments");
     require(!fs::is_symlink("target/reports"), "report symlink");
     fs::create_directories("target/reports");
     ostringstream json, cases, xml;

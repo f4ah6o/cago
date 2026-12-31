@@ -118,7 +118,11 @@ string shorten(string data, bool numeric, const string &exe, int failure, const 
     long long x = stoll(data);
     if (x == 0 || fails("0\n")) return "0\n";
     long long low = 0;
-    while (budget > 0 && (x > low ? x - low : low - x) > 1) {
+    auto dist = [](long long a, long long b) -> unsigned long long {
+      return a > b ? static_cast<unsigned long long>(a) - static_cast<unsigned long long>(b)
+                   : static_cast<unsigned long long>(b) - static_cast<unsigned long long>(a);
+    };
+    while (budget > 0 && dist(x, low) > 1) {
       auto mid = low + (x - low) / 2;
       if (fails(to_string(mid) + "\n")) x = mid;
       else low = mid;

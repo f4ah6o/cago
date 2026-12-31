@@ -110,6 +110,7 @@ xml_escape() {
 echo '[' > "$tmp/results.json"
 status=0 failures=0 sep=''
 objects=()
+(( $# % 2 == 0 )) || exit 1
 total=$(( $# / 2 ))
 while (( $# >= 2 )); do
   exe=$1
