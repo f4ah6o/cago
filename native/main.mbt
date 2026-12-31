@@ -317,7 +317,7 @@ fn main {
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   if profile == "libfuzzer" && llvm == "/opt/homebrew/opt/llvm/bin" {
-    link = link + " -fuse-ld=/opt/homebrew/opt/lld/bin/ld64.lld"
+    link = link + " --ld-path=/opt/homebrew/opt/lld/bin/ld64.lld"
   }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
   if windows { run([":windows", "mkdir", dir]) } else {
