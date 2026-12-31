@@ -251,11 +251,10 @@ fn main {
     kitflags.push("-isystem")
     kitflags.push("target/testkit/eaeb89c1ce9d354b0ba7eb921fd5712cdbd78adf/include")
   }
-  if host {
-    if windows { stop("instrumentation requires Ubuntu") }
-    run(["bash", "-c", testkit_script(), "kit", "prepare"])
-
-  }
+  let llvm = if host {
+    if windows { stop("LLVM instrumentation is unavailable on Windows") }
+    invoke(["bash", "-c", testkit_script(), "kit", "prepare"], true)
+  } else { "" }
   let sdk = if windows { "" } else { invoke(["bash", "-c", "if [[ $(uname) == Darwin ]]; then xcrun --show-sdk-path; fi"], true).trim().to_owned() }
   let mut c_only = files.any(path => path.has_suffix(".c"))
   for idx in 0..<files.length() {
@@ -301,16 +300,18 @@ fn main {
   let cflags = flags.copy()
   cflags[0] = "-std=c17"
   let prefix = "env LD_LIBRARY_PATH=target/testkit/host/usr/lib/$$(uname -m)-linux-gnu target/testkit/host/usr/bin/"
+  let host_cc = if llvm == "" { prefix + "clang-18" } else { llvm + "/clang" }
+  let host_cpp = if llvm == "" { prefix + "clang++-18" } else { llvm + "/clang++" }
   let instrument = match profile {
     "coverage" => " -fprofile-instr-generate -fcoverage-mapping "
     "sanitize" => " -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "
     "libfuzzer" => " -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all "
     _ => " "
   }
-  let cc = (if host { prefix + "clang-18" } else { zig + " cc" }) + instrument + cflags.join(" ")
+  let cc = (if host { host_cc } else { zig + " cc" }) + instrument + cflags.join(" ")
   let vendor_cc = zig + " cc -std=gnu17 " + (if release { "-O3 -DNDEBUG " } else { "-O0 -g " }) +
     (if triple == "" { "" } else { "-target " + triple + " " }) + includes.join(" ")
-  let compiler = (if host { prefix + "clang++-18" } else { zig + " c++" }) + instrument + flags.join(" ")
+  let compiler = (if host { host_cpp } else { zig + " c++" }) + instrument + flags.join(" ")
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
@@ -338,7 +339,7 @@ fn main {
   ]
   let common : Array[String] = []
   if !kitsources.is_empty() {
-    let driver = if host { prefix + "clang++-18" } else { zig + " c++" + (if triple == "" { "" } else { " -target " + triple }) }
+    let driver = if host { host_cpp } else { zig + " c++" + (if triple == "" { "" } else { " -target " + triple }) }
     graph.push("pool framework_jobs")
     graph.push("  depth = 2")
     graph.push("rule framework")

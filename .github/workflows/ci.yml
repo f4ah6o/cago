@@ -25,6 +25,10 @@ jobs:
             unit|cpp|advanced) bash integration.sh "${{ matrix.suite }}" ;;
             *) bash "${{ matrix.suite }}.sh" ;;
           esac
+      - if: matrix.suite == 'unit'
+        run: |
+          sudo apt-get install -y clang-18 llvm-18 libclang-rt-18-dev
+          CAGO_LLVM_BIN=/usr/lib/llvm-18/bin CAGO_OFFLINE=1 bash integration.sh instrument
   cross:
     runs-on: ubuntu-24.04
     strategy:
@@ -98,6 +102,7 @@ jobs:
           grep 'failures="0"' target/reports/junit.xml
       - run: bash quality.sh
       - run: bash integration.sh frameworks
+      - run: CAGO_OFFLINE=1 bash integration.sh instrument
   windows-build:
     runs-on: ubuntu-24.04
     strategy:

@@ -12,7 +12,7 @@ The build uses Zig C++ with the Apple SDK for the resolver, a pinned
 toml++ checkout and the native MoonBit linker. Provide Ninja,
 `clang-format-18` and `clang-tidy-18` on PATH. The darwin CI job shows
 a Python venv setup for those binaries. Only `setup` and `clangd` also
-require `clangd-18`. The Ubuntu instrumentation profiles are unavailable.
+require `clangd-18`. Instrumentation uses Xcode LLVM by default.
 macOS requires Apple Silicon for both the host and target.
 
 ### Windows x64 and ARM64
@@ -29,7 +29,7 @@ To build the Windows CLI on Linux, install MoonBit Native, Python 3 and Git,
 then run `bash windows.sh x86_64` or `bash windows.sh aarch64`. The script
 emits C from MoonBit and links the Windows runtime and resolver via Zig.
 Find the executable in `target/native/ARCH-windows-gnu/cago.exe`.
-The host Clang instrumentation profiles still require Ubuntu.
+LLVM instrumentation profiles are unavailable on Windows.
 
 ### First project
 
@@ -96,10 +96,7 @@ CAGO_PROPERTY("identity", [](int x) { RC_ASSERT(x + 0 == x); })
 Use the standard LLVMFuzzerTestOneInput signature for a libFuzzer harness.
 Cago recognizes the property header and the libFuzzer callback automatically. Use a single backend per suite. The default stdin-based runners remain available.
 Optional frameworks are fetched at pinned Git commits. Cago builds GoogleTest, GoogleMock and RapidCheck with zig c++ and caches the objects in the suite directory.
-Only libFuzzer, coverage and sanitizer profiles use host Clang 18
-and packages downloaded from the Ubuntu 24.04 APT index into target/testkit.
-These optional packages follow the host package index and are outside
-Cago.lock. Set CAGO_OFFLINE=1 after provisioning. The default compiler
+Only libFuzzer, coverage and sanitizer profiles use host Clang. On macOS, Cago uses the active Xcode toolchain. Set `CAGO_LLVM_BIN` to an absolute directory without spaces containing clang, clang++, llvm-profdata and llvm-cov with matching compiler-rt runtimes on Linux or macOS. This skips APT and works offline. On Ubuntu 24.04 without that variable, Cago downloads LLVM 18 packages into target/testkit outside Cago.lock. Set CAGO_OFFLINE=1 after provisioning. The default compiler
 for ordinary builds remains Zig. Only run trusted projects.
 
 ## Quality policy
