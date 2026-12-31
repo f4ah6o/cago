@@ -104,6 +104,13 @@ git -C "target/git/math-$rev" restore include/answer.hpp
 "$cli" remove math
 "$cli" add math --git https://example.org/math.git --rev "$rev"
 "$cli" run --locked
+echo '// v2' >> "$work/upstream/include/answer.hpp"
+git -C "$work/upstream" add .
+git -C "$work/upstream" -c user.name=Test -c user.email=test@example.org commit -qm v2
+rev2=$(git -C "$work/upstream" rev-parse HEAD)
+PATH="$work/bin:$PATH" CAGO_OFFLINE=0 "$cli" update math --rev "$rev2"
+grep "$rev2" Cago.lock
+"$cli" run --locked
 "$cli" remove math
 cat > Cago.registry.toml <<INDEX
 [math]
@@ -111,11 +118,13 @@ latest = "1.0.1"
 "1.0.0" = {git="https://example.org/math.git", rev="$rev"}
 "1.0.1" = {git="https://example.org/math.git", rev="$rev"}
 INDEX
-"$cli" add math --version 1.0.0
+CAGO_REGISTRY="" "$cli" add math --version 1.0.0
 grep 'version = "1.0.0"' Cago.lock
-"$cli" update math
+CAGO_REGISTRY="" "$cli" update math
 grep 'version = "1.0.1"' Cago.lock
 "$cli" run --locked
+CAGO_OFFLINE=0 "$cli" add scope_exit --version '^1.0.0'
+"$cli" remove scope_exit
 sha256sum Cago.toml Cago.lock > "$work/expected"
 reject "$cli" add math
 reject "$cli" update math --version 9.9.9
@@ -125,6 +134,7 @@ sha256sum -c "$work/expected"
 cp -r "$work/upstream" math
 "$cli" add math --path math
 "$cli" run --locked
+reject "$cli" update math --rev "$rev2"
 
 cd "$work"
 "$cli" new second
