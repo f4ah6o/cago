@@ -15,6 +15,7 @@ jobs:
           moon build --target native --release --dry-run | grep '^moonc ' | sed "s|\\\$MOON_HOME|$HOME/.moon|g" > /tmp/gen
           head -c 300 /tmp/gen
           tail -c 600 /tmp/gen
+          mkdir -p _build/native/release/build/native
           bash -e /tmp/gen
           z=$(bash zig.sh)
           echo 'void cago_arg(){} void cago_exec(){} void cago_tools(){} void cago_self(){}' > /tmp/stub.c
