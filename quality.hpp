@@ -290,13 +290,62 @@ int mutate(const vector<string> &tests, const Options &opt) {
   string original = fs::path(tests.front()).parent_path().generic_string();
   auto graph = load(original + "/build.ninja");
   Scratch tmp;
-  replace_all(graph, original, tmp.path.generic_string());
+  string rules_block;
+  struct UnitEdge { string obj, rule, src; };
+  struct LinkEdge { string exe; vector<string> inputs; };
+  vector<UnitEdge> units;
+  vector<LinkEdge> links;
+  istringstream in(graph);
+  string line;
+  bool keep_rule = false;
+  const regex unit_re(R"(^build ([^:\s]+): (compile|c_compile) (src/[A-Za-z0-9_./-]+)$)");
+  const regex link_re(R"(^build ([^:\s]+): link (.+)$)");
+  while (getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind("rule ", 0) == 0) {
+      string rname = line.substr(5);
+      keep_rule = (rname == "compile" || rname == "c_compile" || rname == "link");
+      if (keep_rule) rules_block += line + "\n";
+      continue;
+    }
+    if (!line.empty() && (line[0] == ' ' || line[0] == '\t')) {
+      if (keep_rule) {
+        string rline = line;
+        replace_all(rline, " -MD -MF", " $source_dir -MD -MF");
+        rules_block += rline + "\n";
+      }
+      continue;
+    }
+    keep_rule = false;
+    smatch m;
+    if (regex_match(line, m, unit_re)) {
+      units.push_back({m[1].str(), m[2].str(), m[3].str()});
+    } else if (regex_match(line, m, link_re)) {
+      string rhs = m[2].str();
+      auto bar = rhs.find(" | ");
+      if (bar != string::npos) rhs.erase(bar);
+      LinkEdge le;
+      le.exe = m[1].str();
+      istringstream tok(rhs);
+      for (string t; tok >> t;) le.inputs.push_back(t);
+      links.push_back(std::move(le));
+    }
+  }
+  check(!rules_block.empty() && !links.empty(), "invalid ninja graph for mutation");
   unsigned count = 0, killed = 0, survived = 0, invalid = 0, timed = 0;
   ostringstream report;
-  const regex unit(R"(: (?:compile|c_compile) (src/[A-Za-z0-9_./-]+)\n)");
-  for (sregex_iterator u(graph.begin(), graph.end(), unit), end; u != end && count < opt.limit; ++u) {
-    fs::path file = (*u)[1].str();
+  for (const auto &u : units) {
+    if (count >= opt.limit) break;
+    fs::path file = u.src;
     if (file.stem() == "main") continue;
+    bool linked = false;
+    for (const auto &le : links) {
+      if (find(le.inputs.begin(), le.inputs.end(), u.obj) != le.inputs.end()) {
+        linked = true;
+        break;
+      }
+    }
+    if (!linked) continue;
     auto source = load(file);
     for (size_t pos : operators(source, opt.limit - count)) {
       auto op = source.substr(pos, 2);
@@ -304,13 +353,28 @@ int mutate(const vector<string> &tests, const Options &opt) {
                       op == ">=" ? ">" : op == "&&" ? "||" : "&&";
       auto mutated = source;
       mutated.replace(pos, op.size(), change);
-      auto dest = tmp.path / ("case" + to_string(count++) + file.extension().generic_string());
+      unsigned idx = count++;
+      auto dest = tmp.path / ("case" + to_string(idx) + file.extension().generic_string());
       save(dest, mutated);
-      auto plan = graph;
-      plan.replace(u->position(1), file.generic_string().size(), dest.generic_string() + "\n  source_dir = -iquote " + file.parent_path().generic_string());
-      replace_all(plan, " -MD -MF", " $source_dir -MD -MF");
+      auto mut_obj = (tmp.path / ("mut" + to_string(idx) + ".o")).generic_string();
+      ostringstream plan;
+      plan << "builddir = " << tmp.path.generic_string() << "\n" << rules_block;
+      plan << "build " << mut_obj << ": " << u.rule << " " << dest.generic_string() << "\n";
+      plan << "  source_dir = -iquote " << file.parent_path().generic_string() << "\n";
+      string defaults;
+      for (const auto &le : links) {
+        auto out_exe = (tmp.path / fs::path(le.exe).filename()).generic_string();
+        plan << "build " << out_exe << ": link";
+        for (const auto &inp : le.inputs) {
+          plan << " " << (inp == u.obj ? mut_obj : inp);
+        }
+        plan << "\n";
+        if (!defaults.empty()) defaults += " ";
+        defaults += out_exe;
+      }
+      plan << "default " << defaults << "\n";
       auto ninja = tmp.path / "build.ninja";
-      save(ninja, plan);
+      save(ninja, plan.str());
       string result = "survived";
       if (execute({"ninja", "-f", ninja.generic_string()}, "")) {
         invalid++;

@@ -715,10 +715,97 @@ void edit(int argc, char **argv) {
 }
 
 
+int run_tool(vector<string> cmd, bool private_clang) {
+#ifdef _WIN32
+  (void)private_clang;
+  return win::run(cmd);
+#else
+  pid_t pid = fork();
+  require(pid >= 0, "fork failed");
+  if (!pid) {
+    if (private_clang) {
+      if (const char *root = getenv("CAGO_PRIVATE_TOOLS"); root && *root) {
+        cmd[0] = string(root) + "/usr/bin/" + cmd[0];
+#if defined(__aarch64__)
+        string libs = string(root) + "/usr/lib/aarch64-linux-gnu";
+#else
+        string libs = string(root) + "/usr/lib/x86_64-linux-gnu";
+#endif
+        if (setenv("LD_LIBRARY_PATH", libs.c_str(), 1)) _exit(126);
+      }
+    }
+    vector<char *> av;
+    for (auto &a : cmd) av.push_back(a.data());
+    av.push_back(nullptr);
+    execvp(av[0], av.data());
+    perror(av[0]);
+    _exit(127);
+  }
+  int status;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno == EINTR) continue;
+    throw runtime_error("wait failed");
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+#endif
+}
+
+int tidy_unit(int argc, char **argv) {
+  require(argc >= 9 && string(argv[7]) == "--", "invalid tidy arguments");
+  string stamp(argv[1]), depfile(argv[2]), input(argv[3]), lang(argv[4]), zig(argv[5]),
+      tidy_bin(argv[6]);
+  require(regex_match(stamp, regex("target/[A-Za-z0-9_./-]+")) && stamp.find("..") == string::npos,
+          "invalid tidy stamp");
+  require(depfile == stamp + ".d", "invalid tidy depfile");
+  Path walk;
+  for (const auto &part : Path(stamp)) {
+    walk /= part;
+    require(!fs::is_symlink(walk), "tidy symlink");
+  }
+  require(!fs::is_symlink(depfile) && !fs::is_symlink(input), "tidy symlink");
+  require(!input.empty() && input[0] != '-', "invalid tidy input");
+  require(lang == "-xc" || lang == "-xc++" || lang == "-xc-header" || lang == "-xc++-header",
+          "invalid tidy language");
+  require(tidy_bin == "clang-tidy" || tidy_bin == "clang-tidy-18", "invalid tidy binary");
+  int sep2 = 8;
+  while (sep2 < argc && string(argv[sep2]) != "--") ++sep2;
+  require(sep2 < argc, "missing dep flags separator");
+  vector<string> tidy_cmd{
+      tidy_bin,
+      "--config={}",
+      "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr",
+      "--warnings-as-errors=*",
+      "--header-filter=.*",
+      input,
+      "--",
+      lang};
+  for (int i = 8; i < sep2; ++i) tidy_cmd.push_back(argv[i]);
+  auto cleanup = [&]() {
+    error_code ec;
+    fs::remove(stamp, ec);
+    fs::remove(depfile, ec);
+  };
+  if (int rc = run_tool(tidy_cmd, true)) {
+    cleanup();
+    return rc;
+  }
+  bool is_c = (lang == "-xc" || lang == "-xc-header");
+  vector<string> dep_cmd{zig, is_c ? "cc" : "c++", "-MM", "-MT", stamp, "-MF", depfile, lang};
+  for (int i = sep2 + 1; i < argc; ++i) dep_cmd.push_back(argv[i]);
+  dep_cmd.push_back(input);
+  if (int rc = run_tool(dep_cmd, false)) {
+    cleanup();
+    return rc;
+  }
+  write_file(stamp, "ok\n");
+  return 0;
+}
+
 extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc >= 2, "missing command");
   require(!fs::is_symlink("target"), "target symlink");
   string cmd(argv[1]);
+  if (cmd == "__tidy") return tidy_unit(argc - 1, argv + 1);
   if (cmd == "quality") return quality::run(argc - 1, argv + 1);
   if (cmd == "workspace") {
     workspace(argc, argv);
