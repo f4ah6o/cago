@@ -19,7 +19,7 @@ macOS requires Apple Silicon for both the host and target.
 
 Download the matching `cli-x86_64` or `cli-aarch64` artifact from the strict
 workflow and extract `cago.exe`. Basic builds, doctest, verify and stdin PBT use Windows PowerShell and
-standard Windows utilities. Git and ZIP dependency recipes and RapidCheck still require Git Bash ahead of System32 on PATH. Install Ninja, Visual Studio C++ headers and
+standard Windows utilities. Git dependencies and RapidCheck require git.exe. ZIP recipes require Windows SHA3-256 support (Windows 11 24H2 or newer), tar and curl. Install Ninja, Visual Studio C++ headers and
 `clang-format` and `clang-tidy` from LLVM 22 or newer. Keep their unversioned
 executable names. The `setup` and `clangd` commands also require `clangd` 22+.
 CI uses x64 LLVM tools on both hosts. Cago and the downloaded Zig compiler

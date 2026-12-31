@@ -65,6 +65,6 @@ void prepare_kit(const string &kit, ostream &rows) {
     require(!sources.empty(), "missing RapidCheck sources");
     for (auto &path : sources) rows << "kitsrc " << path << "\n";
     emit("property.hpp", "#pragma once\n#include <rapidcheck.h>\n"
-         "#define CAGO_PROPERTY(name, ...) int main() { return rc::check(name, __VA_ARGS__) ? 0 : 1; }\n");
+         "#define CAGO_PROPERTY(name, ...) int main() try { return rc::check(name, __VA_ARGS__) ? 0 : 1; } catch (...) { return 1; }\n");
   }
 }

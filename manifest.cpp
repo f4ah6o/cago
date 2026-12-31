@@ -68,7 +68,7 @@ void checkout(string url, string rev, Path dest) {
   require(regex_match(url, regex("https://[A-Za-z0-9.-]+/[A-Za-z0-9_./-]+")), "expected HTTPS git URL");
   require(regex_match(rev, regex("[a-f0-9]{40}")), "expected full git rev");
   // Keep Git arguments out of the shell program and reject dirty cached sources.
-  const char *script = R"SH(
+  [[maybe_unused]] const char *script = R"SH(
 set -eu
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 if [ ! -d "$3" ]; then
@@ -90,7 +90,33 @@ dirty=$(git -C "$3" status --porcelain --ignored --untracked-files=all)
 test -z "$dirty"
 )SH";
 #ifdef _WIN32
-  require(win::run({"bash", "-c", script, "git", url, rev, dest.generic_string()}) == 0, "cannot fetch or verify " + url);
+  require(SetEnvironmentVariableW(L"GIT_TERMINAL_PROMPT", L"0") &&
+          SetEnvironmentVariableW(L"GIT_ALLOW_PROTOCOL", L"https"), "cannot configure Git");
+  auto git = [](const Path &dir, vector<string> args) {
+    vector<string> cmd{"git", "-C", dir.generic_string()};
+    cmd.insert(cmd.end(), args.begin(), args.end());
+    string result;
+    require(!win::run(cmd, &result), "Git command failed: " + args.front());
+    while (!result.empty() && (result.back() == '\r' || result.back() == '\n')) result.pop_back();
+    return result;
+  };
+  if (!fs::exists(dest)) {
+    require(!getenv("CAGO_OFFLINE") || string(getenv("CAGO_OFFLINE")) != "1", "git dependency unavailable offline");
+    fs::create_directories(dest.parent_path());
+    quality::Scratch tmp;
+    Path repo = tmp.path / "repo";
+    fs::create_directory(repo);
+    git(repo, {"init", "-q"});
+    git(repo, {"remote", "add", "origin", url});
+    git(repo, {"fetch", "-q", "--depth=1", "origin", rev});
+    git(repo, {"checkout", "-q", "--detach", rev});
+    fs::rename(repo, dest);
+  }
+  require(!fs::is_symlink(dest / ".git") && fs::is_directory(dest / ".git") &&
+          git(dest, {"config", "--get", "remote.origin.url"}) == url &&
+          git(dest, {"rev-parse", "HEAD"}) == rev &&
+          git(dest, {"status", "--porcelain", "--ignored", "--untracked-files=all"}).empty(),
+          "unverified or dirty Git dependency: " + url);
 #else
   pid_t pid = fork();
   require(pid >= 0, "fork failed");
@@ -130,7 +156,7 @@ const char *public_index =
 ;
 
 Path archive_source(string url, string sum, string prefix, string files) {
-  const char *script = R"SH(
+  [[maybe_unused]] const char *script = R"SH(
 set -euo pipefail
 mkdir -p target/amalgamation
 tmp=$(mktemp -d target/amalgamation/tmp.XXXXXX)
@@ -162,7 +188,48 @@ done
   Path dest = Path("target/amalgamation") / sum;
   require(!fs::is_symlink("target/amalgamation") && !fs::is_symlink(dest), "ZIP cache symlink");
 #ifdef _WIN32
-  require(win::run({"bash", "-c", script, "archive", url, sum, dest.generic_string(), prefix, files}) == 0, "cannot verify source ZIP");
+  fs::create_directories(dest);
+  quality::Scratch tmp;
+  Path cache = dest.parent_path() / (sum + ".zip");
+  require(!fs::is_symlink(cache), "ZIP cache symlink");
+  bool fetch = !fs::exists(cache);
+  Path pkg = fetch ? tmp.path / "download.zip" : cache;
+  if (fetch) {
+    require(!getenv("CAGO_OFFLINE") || string(getenv("CAGO_OFFLINE")) != "1", "ZIP unavailable offline");
+    require(!win::run({"curl", "-q", "--proto", "=https", "--retry", "2", "-fsSL", url,
+                       "-o", pkg.generic_string()}), "cannot download ZIP");
+  }
+  auto bytes = quality::load(pkg, 64u << 20);
+  BCRYPT_ALG_HANDLE provider = nullptr;
+  require(BCryptOpenAlgorithmProvider(&provider, L"SHA3-256", nullptr, 0) == 0,
+          "ZIP recipes require Windows SHA3-256 support");
+  unsigned char hash[32];
+  auto status = BCryptHash(provider, nullptr, 0, reinterpret_cast<PUCHAR>(bytes.data()),
+                           static_cast<ULONG>(bytes.size()), hash, sizeof(hash));
+  BCryptCloseAlgorithmProvider(provider, 0);
+  require(status == 0, "ZIP digest failed");
+  string digest;
+  constexpr char hex[] = "0123456789abcdef";
+  for (auto byte : hash) {
+    digest += hex[byte >> 4];
+    digest += hex[byte & 15];
+  }
+  require(digest == sum, "ZIP checksum mismatch");
+  if (fetch) fs::rename(pkg, cache);
+  istringstream entries(files);
+  for (string file; entries >> file;) {
+    string contents;
+    require(!win::run({"tar", "-xOf", cache.generic_string(), prefix + "/" + file}, &contents),
+            "cannot extract " + file);
+    Path out = dest / file;
+    require(!fs::is_symlink(out), "ZIP source symlink");
+    if (fs::exists(out)) {
+      require(quality::load(out, 16777216) == contents, "modified ZIP source: " + file);
+    } else {
+      write_file(tmp.path / file, contents);
+      fs::rename(tmp.path / file, out);
+    }
+  }
 #else
   pid_t pid = fork();
   require(pid >= 0, "fork failed");
@@ -762,6 +829,21 @@ $exe.Replace('\','/')
       child.insert(child.end(), args.begin()+2, args.end());
       if (int rc = win::run(child)) return rc;
     }
+    return 0;
+  }
+  if (op == "validate") {
+    for (int i : {2, 3}) {
+      auto &s = args.at(i);
+      require(regex_match(s, regex("[0-9]{1,10}")) && stoull(s) > 0 &&
+              stoull(s) <= (i == 2 ? 10000ULL : 4294967295ULL), "invalid cases or seed");
+    }
+    return 0;
+  }
+  if (op == "rapid") {
+    auto params = "seed=" + args.at(2) + " max_success=" + args.at(3);
+    require(SetEnvironmentVariableW(L"RC_PARAMS", win::wide(params).c_str()), "cannot set RC_PARAMS");
+    for (size_t i = 4; i < args.size(); ++i)
+      if (int rc = win::run({args[i]})) return rc;
     return 0;
   }
   if (op == "report") {
