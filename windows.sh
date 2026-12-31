@@ -29,4 +29,4 @@ for source in _build/native/release/build/native/native.c native/process.c "$moo
   "$zig" cc "${flags[@]}" -c "$source" -o "$obj"
   objects+=("$obj")
 done
-"$zig" c++ -target "$target" -std=c++17 -O1 -Wall -Wextra -Werror -isystem target/native/toml/include manifest.cpp "${objects[@]}" -o "$dir/cago.exe"
+"$zig" c++ -target "$target" -std=c++17 -O1 -Wall -Wextra -Werror -isystem target/native/toml/include manifest.cpp "${objects[@]}" -lbcrypt -o "$dir/cago.exe"

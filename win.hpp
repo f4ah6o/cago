@@ -4,6 +4,7 @@
 #endif
 #include <memory>
 #include <windows.h>
+#include <bcrypt.h>
 #include <filesystem>
 #include <iostream>
 #include <sstream>

@@ -199,9 +199,22 @@ done
     require(!win::run({"curl", "-q", "--proto", "=https", "--retry", "2", "-fsSL", url,
                        "-o", pkg.generic_string()}), "cannot download ZIP");
   }
+  auto bytes = quality::load(pkg, 64u << 20);
+  BCRYPT_ALG_HANDLE provider = nullptr;
+  require(BCryptOpenAlgorithmProvider(&provider, L"SHA3-256", nullptr, 0) == 0,
+          "ZIP recipes require Windows SHA3-256 support");
+  unsigned char hash[32];
+  auto status = BCryptHash(provider, nullptr, 0, reinterpret_cast<PUCHAR>(bytes.data()),
+                           static_cast<ULONG>(bytes.size()), hash, sizeof(hash));
+  BCryptCloseAlgorithmProvider(provider, 0);
+  require(status == 0, "ZIP digest failed");
   string digest;
-  require(!win::run({"openssl", "dgst", "-sha3-256", "-r", pkg.generic_string()}, &digest) &&
-          digest.substr(0, sum.size()+1) == sum + " ", "ZIP checksum mismatch");
+  constexpr char hex[] = "0123456789abcdef";
+  for (auto byte : hash) {
+    digest += hex[byte >> 4];
+    digest += hex[byte & 15];
+  }
+  require(digest == sum, "ZIP checksum mismatch");
   if (fetch) fs::rename(pkg, cache);
   istringstream entries(files);
   for (string file; entries >> file;) {
