@@ -3,21 +3,46 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  probe:
+  windows-build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
     steps:
       - uses: actions/checkout@v6
       - run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           export PATH="$HOME/.moon/bin:$PATH"
-          sed -i '/^g++/,$d' build.sh
-          bash build.sh || true
-          moon build --target native --release --dry-run | grep '^moonc ' | sed "s|\\\$MOON_HOME|$HOME/.moon|g" > /tmp/gen
-          head -c 300 /tmp/gen
-          tail -c 600 /tmp/gen
-          mkdir -p _build/native/release/build/native
-          sed -i "s/ -all-pkgs [^ ]*//" /tmp/gen
-          bash -e /tmp/gen
-          z=$(bash zig.sh)
-          echo 'void cago_arg(){} void cago_exec(){} void cago_tools(){} void cago_self(){}' > /tmp/stub.c
-          "$z" cc -target x86_64-windows-gnu -O1 -fwrapv -fno-strict-aliasing -DMOONBIT_ALLOCATOR=MOONBIT_ALLOCATOR_SYSTEM -I"$HOME/.moon/include" _build/native/release/build/native/native.c ~/.moon/lib/runtime/{env,runtime,utf,backtrace}.c /tmp/stub.c -o /tmp/cago.exe
+          bash windows.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.arch }}
+          path: target/native/${{ matrix.arch }}-windows-gnu/cago.exe
+  windows:
+    needs: windows-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, arch: x86_64 }
+          - { os: windows-11-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-${{ matrix.arch }}
+      - shell: bash
+        run: |
+          export PATH="/usr/bin:$PATH"
+          ./cago.exe --help
+          ./cago.exe new hello
+          cd hello
+          python -m pip install clang-format==18.1.8 clang-tidy==18.1.8 ninja
+          for t in clang-format clang-tidy; do cp "$(which "$t").exe" "./$t-18.exe"; done
+          export PATH="$PWD:$PATH"
+          ../cago.exe run
+          ../cago.exe test
+          CAGO_OFFLINE=1 ../cago.exe verify --locked
+          grep 'failures="0"' target/reports/junit.xml

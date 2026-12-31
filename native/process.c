@@ -2,8 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+extern int cago_win_run(int, char **, char **);
+#else
 #include <unistd.h>
 #include <sys/wait.h>
+#endif
 
 // Keep argv boundaries intact even when project paths contain shell metacharacters.
 extern int cago_manifest(int argc, char **argv);
@@ -22,6 +27,16 @@ void cago_arg(moonbit_bytes_t bytes) {
 }
 
 moonbit_bytes_t cago_exec(int capture) {
+#ifdef _WIN32
+  char *out = NULL;
+  int code = cago_win_run((int)count, args, capture ? &out : NULL);
+  if (code) exit(code);
+  while (count) free(args[--count]);
+  size_t len = out ? strlen(out) : 0;
+  moonbit_bytes_t data = moonbit_make_bytes(len, 0);
+  if (out) memcpy(data, out, len);
+  free(out);
+#else
   FILE *out = capture ? tmpfile() : NULL;
   if (capture && !out) { perror("tmpfile"); exit(1); }
   pid_t pid = fork();
@@ -62,6 +77,7 @@ moonbit_bytes_t cago_exec(int capture) {
     if (fread(data, 1, len, out) != (size_t)len) exit(1);
     fclose(out);
   }
+#endif
   return data;
 }
 
@@ -69,12 +85,16 @@ moonbit_bytes_t cago_exec(int capture) {
 void cago_tools(moonbit_bytes_t bytes) {
   size_t n = Moonbit_array_length(bytes);
   if (n == 0) return;
+#ifdef _WIN32
+  exit(1);
+#else
   if (n >= 4096) exit(1);
   char root[4096];
   memcpy(root, bytes, n);
   root[n] = 0;
   if (root[0] != '/' || strchr(root, ':')) exit(1);
   if (setenv("CAGO_PRIVATE_TOOLS", root, 1)) exit(1);
+#endif
 }
 
 #ifdef __APPLE__
@@ -83,7 +103,12 @@ void cago_tools(moonbit_bytes_t bytes) {
 
 const char *cago_path(void) {
   static char path[4096];
-#ifdef __APPLE__
+#ifdef _WIN32
+  wchar_t raw[4096];
+  DWORD n = GetModuleFileNameW(NULL, raw, 4096);
+  if (!n || n >= 4096 || !WideCharToMultiByte(CP_UTF8, 0, raw, -1, path, sizeof(path), NULL, NULL)) exit(1);
+  for (char *p = path; *p; ++p) if (*p == '\\') *p = '/';
+#elif defined(__APPLE__)
   char raw[4096];
   uint32_t size = sizeof(raw);
   if (_NSGetExecutablePath(raw, &size) || !realpath(raw, path)) exit(1);

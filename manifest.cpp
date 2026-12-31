@@ -14,8 +14,10 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#ifndef _WIN32
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 extern "C" const char *cago_path(void);
 namespace fs = std::filesystem;
@@ -28,16 +30,16 @@ void require(bool ok, string msg) {
 
 string read_file(Path path) {
   ifstream in(path);
-  require(in.good(), "cannot read " + path.string());
+  require(in.good(), "cannot read " + path.generic_string());
   return {istreambuf_iterator<char>(in), {}};
 }
 
 void write_file(Path path, string data) {
   require(!fs::is_symlink(path), "refusing symlink");
-  ofstream out(path);
+  ofstream out(path, ios::binary);
   out << data;
   out.close();
-  require(out.good(), "cannot write " + path.string());
+  require(out.good(), "cannot write " + path.generic_string());
 }
 
 void validate(string name) {
@@ -87,6 +89,9 @@ test "$(git -C "$3" rev-parse HEAD)" = "$2"
 dirty=$(git -C "$3" status --porcelain --ignored --untracked-files=all)
 test -z "$dirty"
 )SH";
+#ifdef _WIN32
+  require(win::run({"bash", "-c", script, "git", url, rev, dest.generic_string()}) == 0, "cannot fetch or verify " + url);
+#else
   pid_t pid = fork();
   require(pid >= 0, "fork failed");
   if (!pid) {
@@ -95,6 +100,7 @@ test -z "$dirty"
   }
   int status;
   require(waitpid(pid, &status, 0) == pid && status == 0, "cannot fetch or verify " + url);
+#endif
 }
 
 #include "testkit.hpp"
@@ -155,6 +161,9 @@ done
 )SH";
   Path dest = Path("target/amalgamation") / sum;
   require(!fs::is_symlink("target/amalgamation") && !fs::is_symlink(dest), "ZIP cache symlink");
+#ifdef _WIN32
+  require(win::run({"bash", "-c", script, "archive", url, sum, dest.generic_string(), prefix, files}) == 0, "cannot verify source ZIP");
+#else
   pid_t pid = fork();
   require(pid >= 0, "fork failed");
   if (!pid) {
@@ -163,6 +172,7 @@ done
   }
   int status;
   require(waitpid(pid, &status, 0) == pid && status == 0, "cannot verify source ZIP");
+#endif
   return dest;
 }
 
@@ -303,7 +313,7 @@ struct Resolver {
       return item;
     };
     require(fs::is_directory(checked(include)), "missing include directory");
-    rows << "pinned " << checked(include).string() << "\n";
+    rows << "pinned " << checked(include).generic_string() << "\n";
     if (recipe->contains("copy_header") || recipe->contains("header_name")) {
       auto src = field("copy_header"), dst = field("header_name");
       safe(src);
@@ -316,12 +326,12 @@ struct Resolver {
       require(!fs::is_symlink(header), "header symlink");
       auto data = read_file(checked(src));
       if (!fs::exists(header) || read_file(header) != data) write_file(header, data);
-      rows << "pinned " << config.string() << "\n";
+      rows << "pinned " << config.generic_string() << "\n";
     }
     for (auto &file : sources) {
       auto path = checked(file);
       require(fs::is_regular_file(path), "missing recipe source " + file);
-      rows << "vendor " << name << " " << path.string() << "\n";
+      rows << "vendor " << name << " " << path.generic_string() << "\n";
     }
     for (auto &child : children) {
       lock << "[[edge]]\nfrom = \"" << name << "\"\nname = \"" << child << "\"\n";
@@ -345,7 +355,7 @@ struct Resolver {
     auto location = fs::canonical(root);
     require(packages.emplace(name, location).second || packages.at(name) == location,
             "conflicting header dependency " + name);
-    require(header_roots.emplace(name, root.string()).second || header_roots.at(name) == root.string(),
+    require(header_roots.emplace(name, root.generic_string()).second || header_roots.at(name) == root.generic_string(),
             "conflicting header directory");
     lock << "headers = \"" << dir << "\"\n";
   }
@@ -375,9 +385,9 @@ struct Resolver {
         if (entry.is_regular_file()) files.insert(entry.path());
       }
       for (auto &file : files) {
-        string ext = file.extension();
+        string ext = file.extension().string();
         if (!units.count(ext) && !headers.count(ext)) continue;
-        string path = file.lexically_relative(fs::current_path()).string();
+        string path = file.lexically_relative(fs::current_path()).generic_string();
         require(regex_match(path, regex("[A-Za-z0-9_./-]+")), "unsupported path");
         auto source = read_file(file);
         require(!regex_search(source, suppression), "inline suppression forbidden: " + path);
@@ -409,7 +419,7 @@ struct Resolver {
     require(!relative.empty() && *relative.begin() != "..", "dependency outside project");
     require(active.insert(root).second, "dependency cycle");
     require(!fs::is_symlink(root / "Cago.toml"), "manifest symlink");
-    auto doc = candidate ? *candidate : toml::parse_file((root / "Cago.toml").string());
+    auto doc = candidate ? *candidate : toml::parse_file((root / "Cago.toml").generic_string());
     auto pkg = doc["package"].as_table();
     auto deps = doc["dependencies"].as_table();
     require(pkg && pkg->size() == 2 && doc.size() == (deps ? 2u : 1u), "invalid manifest fields");
@@ -426,7 +436,7 @@ struct Resolver {
       active.erase(root);
       return;
     }
-    string inc = (root / "include").lexically_relative(fs::current_path()).string();
+    string inc = (root / "include").lexically_relative(fs::current_path()).generic_string();
     require(inc.front() != '-' && regex_match(inc, regex("[A-Za-z0-9_./-]+")), "unsupported include path");
     rows << "include " << inc << "\n";
     scan(root, !expected.empty(), external);
@@ -511,6 +521,11 @@ void workspace(int argc, char **argv) {
   const char *self = cago_path();
   for (auto &root : roots) {
     cerr << "cago: " << root << "\n";
+#ifdef _WIN32
+    vector<string> child{self};
+    for (int i = 2; i < argc; ++i) child.push_back(argv[i]);
+    if (int rc = win::run(child, nullptr, nullptr, 0, root.c_str())) exit(rc);
+#else
     pid_t pid = fork();
     require(pid >= 0, "fork failed");
     if (!pid) {
@@ -522,6 +537,7 @@ void workspace(int argc, char **argv) {
     require(waitpid(pid, &status, 0) == pid, "wait failed");
     if (!WIFEXITED(status)) exit(128 + WTERMSIG(status));
     if (WEXITSTATUS(status)) exit(WEXITSTATUS(status));
+#endif
   }
 }
 
@@ -635,7 +651,7 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   require(argc == 4, "invalid arguments");
   string opt(argv[2]);
   if (cmd == "new") init(opt, true);
-  else if (cmd == "init") init(fs::current_path().filename(), false);
+  else if (cmd == "init") init(fs::current_path().filename().string(), false);
   else if (cmd == "graph") {
     require(regex_match(opt, regex("target/[A-Za-z0-9_./-]+")) && opt.find("..") == string::npos,
             "invalid graph path");
@@ -667,3 +683,28 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   cerr << "cago: " << e.what() << "\n";
   return 1;
 }
+
+#ifdef _WIN32
+extern "C" int cago_win_run(int argc, char **argv, char **output) try {
+  string text;
+  int code;
+  if (string(argv[0]) == ":manifest") {
+    ostringstream result;
+    auto original = cout.rdbuf();
+    if (output) cout.rdbuf(result.rdbuf());
+    code = cago_manifest(argc, argv);
+    cout.rdbuf(original);
+    text = result.str();
+  } else {
+    code = win::run(vector<string>(argv, argv + argc), output ? &text : nullptr);
+  }
+  if (output) {
+    *output = _strdup(text.c_str());
+    if (!*output) return 1;
+  }
+  return code;
+} catch (const exception &e) {
+  cerr << "cago: " << e.what() << "\n";
+  return 1;
+}
+#endif

@@ -9,7 +9,7 @@ ready() {
     done
 }
 if ready && [[ ${CAGO_FORCE_TOOLS:-0} != 1 ]]; then exit 0; fi
-if [[ $(uname) == Darwin ]]; then
+if [[ $(uname) != Linux ]]; then
     echo "Cago requires ${tools[*]} on PATH (LLVM 18)" >&2
     exit 1
 fi
