@@ -881,11 +881,19 @@ int run_tool_capture(vector<string> cmd, bool private_tool, string &out) {
   }
   close(fds[1]);
   out.clear();
+  constexpr size_t kMaxCapture = 64u << 20;
   char buf[8192];
   for (;;) {
     ssize_t n = read(fds[0], buf, sizeof(buf));
-    if (n > 0) out.append(buf, static_cast<size_t>(n));
-    else if (n == 0) break;
+    if (n > 0) {
+      if (out.size() + static_cast<size_t>(n) > kMaxCapture) {
+        close(fds[0]);
+        int ignored;
+        while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+        throw runtime_error("captured output too large");
+      }
+      out.append(buf, static_cast<size_t>(n));
+    } else if (n == 0) break;
     else if (errno != EINTR) {
       close(fds[0]);
       int ignored;
@@ -967,6 +975,27 @@ static string rewrite_compdb(const string &db) {
   }
   return out;
 }
+
+static Path unique_tmp(const Path &dir, const string &prefix) {
+#ifdef _WIN32
+  unsigned long pid = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+  unsigned long pid = static_cast<unsigned long>(getpid());
+#endif
+  return dir / (prefix + "." + to_string(pid) + ".tmp");
+}
+
+struct PathCleanup {
+  Path path;
+  bool recursive;
+  bool active;
+  ~PathCleanup() {
+    if (!active) return;
+    error_code ec;
+    if (recursive) fs::remove_all(path, ec);
+    else fs::remove(path, ec);
+  }
+};
 
 static int common_task(int argc, char **argv) {
   require(argc >= 2, "missing task operation");
@@ -1054,13 +1083,15 @@ static int common_task(int argc, char **argv) {
             "invalid compile_commands.json");
     if (local) {
       require(fs::symlink_status(stamp).type() != fs::file_type::symlink, "compdb stamp symlink");
-      Path stamp_tmp = "target/.cago-compdb-copy.tmp";
-      write_file(stamp_tmp, db);
-      fs::rename(stamp_tmp, stamp);
+      PathCleanup stamp_tmp{unique_tmp("target", ".cago-compdb-copy"), false, true};
+      write_file(stamp_tmp.path, db);
+      fs::rename(stamp_tmp.path, stamp);
+      stamp_tmp.active = false;
     }
-    Path dest_tmp = base / ".compile_commands.json.tmp";
-    write_file(dest_tmp, db);
-    fs::rename(dest_tmp, dest);
+    PathCleanup dest_tmp{unique_tmp(base, ".compile_commands.json"), false, true};
+    write_file(dest_tmp.path, db);
+    fs::rename(dest_tmp.path, dest);
+    dest_tmp.active = false;
     return 0;
   }
   if (op == "report") {
@@ -1071,11 +1102,13 @@ static int common_task(int argc, char **argv) {
     fs::create_directories("target/reports");
     bool coverage = (profile == "coverage");
     Path prof_dir = "target/reports/.profraw";
+    PathCleanup prof_guard{prof_dir, true, false};
     if (coverage) {
       auto pst = fs::symlink_status(prof_dir);
       require(pst.type() != fs::file_type::symlink, "profraw symlink");
       if (pst.type() != fs::file_type::not_found) fs::remove_all(prof_dir);
       fs::create_directories(prof_dir);
+      prof_guard.active = true;
     }
     ostringstream json, cases, xml;
     int status = 0, failures = 0;
@@ -1102,21 +1135,21 @@ static int common_task(int argc, char **argv) {
     }
     xml << "<testsuite tests=\"" << total << "\" failures=\"" << failures << "\">\n"
         << cases.str() << "</testsuite>\n";
-    Path jtmp = "target/reports/.results.json.tmp", xtmp = "target/reports/.junit.xml.tmp";
-    write_file(jtmp, json.str() + "]\n");
-    write_file(xtmp, xml.str());
+    PathCleanup jtmp{unique_tmp("target/reports", ".results.json"), false, true};
+    PathCleanup xtmp{unique_tmp("target/reports", ".junit.xml"), false, true};
+    write_file(jtmp.path, json.str() + "]\n");
+    write_file(xtmp.path, xml.str());
     auto jst = fs::symlink_status("target/reports/results.json");
     auto xst = fs::symlink_status("target/reports/junit.xml");
     require(jst.type() != fs::file_type::symlink && jst.type() != fs::file_type::directory,
             "invalid results.json");
     require(xst.type() != fs::file_type::symlink && xst.type() != fs::file_type::directory,
             "invalid junit.xml");
-    fs::rename(jtmp, "target/reports/results.json");
-    fs::rename(xtmp, "target/reports/junit.xml");
-    if (coverage && status != 0) {
-      error_code ec;
-      fs::remove_all(prof_dir, ec);
-    }
+    fs::rename(jtmp.path, "target/reports/results.json");
+    jtmp.active = false;
+    fs::rename(xtmp.path, "target/reports/junit.xml");
+    xtmp.active = false;
+    if (coverage && status == 0) prof_guard.active = false;
     return status;
   }
   throw runtime_error("unknown task: " + op);
