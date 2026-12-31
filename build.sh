@@ -27,6 +27,8 @@ if [[ $(uname) == Darwin ]]; then
   if ! git -C "$toml" cat-file -e "$rev^{commit}" 2>/dev/null; then
     git -C "$toml" fetch -q --depth=1 https://github.com/marzer/tomlplusplus.git "$rev"
   fi
+  dirty=$(git -C "$toml" status --porcelain --ignored --untracked-files=all)
+  test -z "$dirty"
   git -C "$toml" checkout -q --detach "$rev"
   sdk=$(xcrun --show-sdk-path)
   "$zig" c++ -mmacosx-version-min=15.0 -std=c++17 -O2 -Wall -Wextra -Werror -nostdinc++ -I "$sdk/usr/include/c++/v1" -isystem "$toml/include" -c manifest.cpp -o target/native/manifest.o
@@ -35,7 +37,7 @@ if [[ $(uname) == Darwin ]]; then
   cp moon.mod "$stage/"
   mkdir "$stage/native"
   cp native/*.mbt native/process.c "$stage/native/"
-  sed 's/-Wl,--whole-archive .* -lm/manifest.o -lc++ -lm/' native/moon.pkg > "$stage/native/moon.pkg"
+  sed 's/-Wl,--whole-archive .* -lm/manifest.o -lc++/' native/moon.pkg > "$stage/native/moon.pkg"
   cp target/native/manifest.o "$stage/"
   (cd "$stage" && moon build --target native --release)
   cp "$stage/_build/native/release/build/native/native.exe" cago

@@ -3,6 +3,80 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [smoke, recipes, static, quality, unit, cpp, advanced]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libtomlplusplus-dev
+          set -o pipefail
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - run: bash build.sh
+      - run: CAGO_FORCE_TOOLS=1 ./cago setup
+      - run: CAGO_OFFLINE=1 CAGO_FORCE_TOOLS=1 ./cago setup
+      - run: |
+          case "${{ matrix.suite }}" in
+            unit|cpp|advanced) bash integration.sh "${{ matrix.suite }}" ;;
+            *) bash "${{ matrix.suite }}.sh" ;;
+          esac
+  cross:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-macos, aarch64-macos, x86_64-windows-gnu, aarch64-windows-gnu]
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libtomlplusplus-dev
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          export PATH="$HOME/.moon/bin:$PATH"
+          bash build.sh
+          ./cago new cross
+          cd cross
+          target=${{ matrix.target }}
+          if ../cago test --target "$target"; then exit 1; fi
+          ../cago build --target "$target"
+          ../cago test --target "$target" --no-run
+          mkdir ../bin
+          cp target/"$target"/debug/cross* target/"$target"/debug/.tests/test0* ../bin/
+          file ../bin/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: bin/
+  execute:
+    needs: cross
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-macos }
+          - { os: macos-15-intel, target: x86_64-macos }
+          - { os: windows-2025, target: x86_64-windows-gnu }
+          - { os: windows-11-arm, target: aarch64-windows-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+      - if: runner.os == 'macOS'
+        run: |
+          chmod +x cross test0
+          ./cross
+          ./test0
+      - if: runner.os == 'Windows'
+        run: |
+          ./cross.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./test0.exe
   darwin:
     runs-on: macos-15
     steps:
@@ -24,3 +98,4 @@ jobs:
           CAGO_OFFLINE=1 ../cago verify --locked
           grep 'failures="0"' target/reports/junit.xml
       - run: bash quality.sh
+      - run: bash integration.sh frameworks

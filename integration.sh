@@ -49,7 +49,7 @@ CPP
   "$cli" bench --release | tee "$work/out"
   grep integer "$work/out"
   ;;
-advanced)
+advanced|frameworks)
   cat > tests/example.cpp <<'CPP'
 #include <cago/gtest.hpp>
 TEST(Math, Sum) { EXPECT_EQ(1 + 2, 3); }
@@ -68,6 +68,7 @@ CPP
   grep -F "zig c++ -std=c++17" target/debug/.properties-rapid/build.ninja
   CAGO_OFFLINE=1 "$cli" pbt --rapidcheck --seed 7 --cases 12
   test ! -e target/testkit/host
+  if [[ $1 == frameworks ]]; then exit 0; fi
   mkdir fuzz
   cat > fuzz/input.cpp <<'CPP'
 #include <cstddef>
