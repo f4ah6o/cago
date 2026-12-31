@@ -10,6 +10,8 @@ reject() {
     if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi
 }
 reject "$cli" new ../escape
+"$cli" --version | grep '^cago 0\.2\.0$'
+reject "$cli" --version extra
 "$cli" new hello
 cd hello
 reject "$cli" init
@@ -80,6 +82,55 @@ if grep -E 'math\.cpp|extra\.cpp' "$work/mutate_out"; then
   exit 1
 fi
 rm src/equal.cpp src/extra.cpp tests/reuse.cpp
+"$cli" tree --locked > "$work/tree"
+grep '^hello (c++20)$' "$work/tree"
+grep 'math (path: vendor/math)' "$work/tree"
+cat > src/main.cpp <<'CPP'
+#include "answer.hpp"
+#include <cstdio>
+
+int main(int argc, char **argv) {
+  if (argc == 3) {
+    std::printf("%s %s\n", argv[1], argv[2]);
+  }
+  return answer() - 1;
+}
+CPP
+"$cli" fmt
+"$cli" run -- --workspace hello | grep '^--workspace hello$'
+printf '#include "answer.hpp"\nint main() { return answer() - 1; }\n' > src/main.cpp
+"$cli" fmt
+mkdir -p examples
+cat > examples/demo.cpp <<'CPP'
+#include "answer.hpp"
+#include <cstdio>
+int main(int argc,char **argv){std::printf("demo:%s:%d\n",argc>1?argv[1]:"",answer());return 0;}
+CPP
+reject "$cli" build --examples
+"$cli" fmt
+"$cli" build --examples
+test -x target/debug/examples/demo
+"$cli" run --example demo -- hi | grep '^demo:hi:1$'
+reject "$cli" run --example missing
+rm -rf examples
+printf 'int main() { return 0; }\n' > tests/alpha.cpp
+printf 'int main() { return 0; }\n' > tests/beta.cpp
+"$cli" fmt
+"$cli" test --filter alpha
+grep 'tests/alpha.cpp' target/reports/results.json
+if grep 'tests/beta.cpp' target/reports/results.json; then
+  echo "unexpected beta in filtered test report" >&2
+  exit 1
+fi
+reject "$cli" test --filter nonexistent
+rm tests/alpha.cpp tests/beta.cpp
+reject "$cli" clean extra
+"$cli" clean
+test ! -e target
+"$cli" clean
+ln -s "$work" target
+reject "$cli" clean
+rm target
 "$cli" build --locked
 reject "$cli" run --target aarch64-linux-musl
 reject "$cli" build --target x86_64-macos
@@ -171,6 +222,8 @@ echo 'int main(){return 0;}' > second/src/main.cpp
 reject "$cli" fmt --workspace --check
 "$cli" fmt --workspace
 "$cli" fmt --workspace --check
+"$cli" verify --workspace --locked
+reject "$cli" verify --workspace --workspace
 printf '[workspace]\nmembers=["second","second"]\n' > Cago.toml
 reject "$cli" build --workspace
 printf '[workspace]\nmembers=[".."]\n' > Cago.toml

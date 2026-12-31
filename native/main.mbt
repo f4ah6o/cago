@@ -61,6 +61,18 @@ fn ninja_quote(s : String, windows : Bool) -> String {
   }
 }
 
+fn file_stem(path : String) -> String {
+  let norm = path.split("\\").map(p => p.to_owned()).collect().join("/")
+  let parts = norm.split("/").map(p => p.to_owned()).collect()
+  let base = parts[parts.length() - 1]
+  let dot = base.split(".").map(p => p.to_owned()).collect()
+  if dot.length() <= 1 || dot[0] == "" { base } else {
+    let buf : Array[String] = []
+    for k in 0..<(dot.length() - 1) { buf.push(dot[k]) }
+    buf.join(".")
+  }
+}
+
 fn main {
   let argc = windows_argc()
   let windows = argc > 0
@@ -72,13 +84,19 @@ fn main {
   let suffix = if windows { "" } else { "-18" }
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
+  if cmd == "--version" {
+    if argv.length() != 2 { stop("invalid arguments") }
+    println("cago 0.2.0")
+    return
+  }
   if cmd == "help" || cmd == "--help" {
-    println("cago test|pbt --no-run [--target TRIPLE]")
+    println("cago --version | tree [--locked] | clean")
+    println("cago test|pbt --no-run [--target TRIPLE] | test [--filter PATTERN]")
     println("cago test [--coverage|--sanitize] | bench | verify | pbt --rapidcheck | fuzz --libfuzzer")
     println("cago pbt/fuzz [--seed N --cases N --replay FILE] | mutate [--limit N] | all three accept --timeout SECONDS")
     println("cago setup | clangd [ARGS] | compdb")
-    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA [--headers DIR]] | remove NAME | build/check/test/fmt/lint --workspace")
-    println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build --target TRIPLE")
+    println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA [--headers DIR]] | remove NAME | build/check/test/fmt/lint/verify --workspace")
+    println("cago new NAME | init | fmt [--check] | lint/check/build/run/test [--release] [--locked] | build [--examples] [--target TRIPLE] | run [--example NAME] [-- ARGS]")
     return
   }
   if cmd == "setup" || cmd == "clangd" {
@@ -102,11 +120,20 @@ fn main {
     run(args)
     return
   }
-  if argv.contains("--workspace") {
+  let mut has_workspace = false
+  for j in 2..<argv.length() {
+    if argv[j] == "--" { break }
+    if argv[j] == "--workspace" { has_workspace = true }
+  }
+  if has_workspace {
     let args = [tool, "workspace", cmd]
     let mut seen = false
+    let mut passthrough = false
     for j in 2..<argv.length() {
-      if argv[j] == "--workspace" {
+      if !passthrough && argv[j] == "--" {
+        passthrough = true
+        args.push(argv[j])
+      } else if !passthrough && argv[j] == "--workspace" {
         if seen { stop("duplicate --workspace") }
         seen = true
       } else {
@@ -114,6 +141,23 @@ fn main {
       }
     }
     run(args)
+    return
+  }
+  if cmd == "clean" {
+    if argv.length() != 2 { stop("invalid arguments") }
+    run([tool, "clean", "", ""])
+    return
+  }
+  if cmd == "tree" {
+    let mut locked = ""
+    for j in 2..<argv.length() {
+      if argv[j] == "--locked" && locked == "" {
+        locked = "locked"
+      } else {
+        stop("invalid option")
+      }
+    }
+    run([tool, "tree", "", locked])
     return
   }
   if cmd == "new" || cmd == "init" {
@@ -141,11 +185,28 @@ fn main {
   let mut locked = ""
   let mut triple = ""
   let mut no_run = false
+  let mut build_examples = false
+  let mut example_name = ""
+  let mut test_filter = ""
+  let run_args : Array[String] = []
   let mut i = 2
   while i < argv.length() {
     let flag = argv[i]
-    if flag == "--locked" && locked == "" {
+    if flag == "--" && cmd == "run" {
+      for k in (i + 1)..<argv.length() { run_args.push(argv[k]) }
+      break
+    } else if flag == "--locked" && locked == "" {
       locked = "locked"
+    } else if flag == "--examples" && cmd == "build" && !build_examples {
+      build_examples = true
+    } else if flag == "--example" && cmd == "run" && example_name == "" && i + 1 < argv.length() {
+      i = i + 1
+      if argv[i] == "" || argv[i].has_prefix("-") { stop("invalid example name") }
+      example_name = argv[i]
+    } else if flag == "--filter" && cmd == "test" && test_filter == "" && i + 1 < argv.length() {
+      i = i + 1
+      if argv[i] == "" || argv[i] == "--" { stop("invalid filter") }
+      test_filter = argv[i]
     } else if cmd == "test" && profile == "normal" && (flag == "--coverage" || flag == "--sanitize") {
       profile = if flag == "--coverage" { "coverage" } else { "sanitize" }
     } else if cmd == "pbt" && flag == "--rapidcheck" {
@@ -367,6 +428,8 @@ fn main {
     common.push(lib)
   }
   let mains : Array[String] = []
+  let examples : Array[String] = []
+  let example_names : Array[String] = []
   let tests : Array[String] = []
   let test_sources : Array[String] = []
   let targets : Array[String] = []
@@ -444,6 +507,10 @@ fn main {
     match roles[i] {
       "src" => common.push(obj)
       "main" => mains.push(obj)
+      "examples" => {
+        examples.push(obj)
+        example_names.push(file_stem(files[i]))
+      }
       "tests" | "properties" | "fuzz" | "benches" => if roles[i] == suite {
         tests.push(obj)
         test_sources.push(files[i])
@@ -473,9 +540,52 @@ fn main {
   let programs : Array[String] = []
   if testing {
     if tests.is_empty() { stop("no tests found in " + suite) }
+    let selected_tests : Array[String] = []
+    let selected_sources : Array[String] = []
     for i in 0..<tests.length() {
+      if test_filter == "" || test_sources[i].contains(test_filter) {
+        selected_tests.push(tests[i])
+        selected_sources.push(test_sources[i])
+      }
+    }
+    if selected_tests.is_empty() { stop("no tests match filter: " + test_filter) }
+    tests.clear()
+    test_sources.clear()
+    for i in 0..<selected_tests.length() {
+      tests.push(selected_tests[i])
+      test_sources.push(selected_sources[i])
       let exe = dir + "/test" + i.to_string() + (if win_target { ".exe" } else { "" })
-      graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" ") + tidy_gate)
+      graph.push("build " + exe + ": link " + selected_tests[i] + " " + common.join(" ") + tidy_gate)
+      programs.push(exe)
+    }
+  } else if build_examples || example_name != "" {
+    let seen : Array[String] = []
+    for name in example_names {
+      if seen.contains(name) { stop("duplicate example name: " + name) }
+      seen.push(name)
+    }
+    let indices : Array[Int] = []
+    if build_examples {
+      if examples.is_empty() { stop("no examples found") }
+      for i in 0..<examples.length() { indices.push(i) }
+    } else {
+      let mut found = -1
+      for i in 0..<example_names.length() {
+        if example_names[i] == example_name {
+          found = i
+          break
+        }
+      }
+      if found < 0 { stop("unknown example: " + example_name) }
+      indices.push(found)
+    }
+    let ex_dir = out + "/examples"
+    if windows { run([":windows", "mkdir", ex_dir]) } else {
+      run(["mkdir", "-p", ex_dir])
+    }
+    for idx in indices {
+      let exe = ex_dir + "/" + example_names[idx] + (if win_target { ".exe" } else { "" })
+      graph.push("build " + exe + ": link " + examples[idx] + " " + common.join(" ") + tidy_gate)
       programs.push(exe)
     }
   } else if cmd != "lint" && cmd != "check" {
@@ -532,6 +642,12 @@ fn main {
     for exe in programs { runner.push(exe) }
     run(runner)
   } else if cmd == "run" || cmd == "bench" {
-    for exe in programs { run([exe]) }
+    for exe in programs {
+      let exec_args = [exe]
+      if cmd == "run" {
+        for a in run_args { exec_args.push(a) }
+      }
+      run(exec_args)
+    }
   }
 }
