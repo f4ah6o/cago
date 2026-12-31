@@ -144,24 +144,25 @@ jobs:
           export PATH="$tools:$PATH"
           clang-tidy --version
           ninja --version
-          which bash
+          export PATH="$tools:/c/Windows/System32/WindowsPowerShell/v1.0:/c/Windows/System32"
+          if command -v grep; then exit 1; fi
           ../cago.exe run
           ../cago.exe test
           CAGO_OFFLINE=1 ../cago.exe verify --locked
-          grep 'failures="0"' target/reports/junit.xml
-          mkdir properties
-          cat > properties/input.cpp <<'CPP'
+          /usr/bin/grep 'failures="0"' target/reports/junit.xml
+          /usr/bin/mkdir properties
+          /usr/bin/cat > properties/input.cpp <<'CPP'
           #include <cstdio>
           int main() { return std::getchar() == EOF ? 1 : 0; }
           CPP
           ../cago.exe fmt
           ../cago.exe pbt --cases 3
-          cat > properties/input.cpp <<'CPP'
+          /usr/bin/cat > properties/input.cpp <<'CPP'
           #include <chrono>
           #include <thread>
           int main() { std::this_thread::sleep_for(std::chrono::seconds(4)); }
           CPP
           ../cago.exe fmt
           if ../cago.exe pbt --cases 1 --timeout 1 > timed.log 2>&1; then exit 1; fi
-          cat timed.log
-          grep 'exit=124' timed.log
+          /usr/bin/cat timed.log
+          /usr/bin/grep 'exit=124' timed.log

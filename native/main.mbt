@@ -15,7 +15,7 @@ fn run(args : Array[String]) -> Unit {
 extern "C" fn quit(code : Int) -> Unit = "exit"
 
 fn stop(reason : String) -> Unit {
-  run(["echo", "cago: " + reason])
+  println("cago: " + reason)
   quit(1)
 }
 
@@ -23,7 +23,11 @@ fn stop(reason : String) -> Unit {
 #borrow(data)
 extern "C" fn set_tools(data : Bytes) -> Unit = "cago_tools"
 
-fn prepare(mode : String) -> Unit {
+fn prepare(mode : String, windows : Bool) -> Unit {
+  if windows {
+    run([":windows", "tools", mode])
+    return
+  }
   set_tools(@utf8.encode(invoke(["bash", "-c", tools_script(), "tools", mode], true)))
 }
 
@@ -54,9 +58,9 @@ fn main {
     return
   }
   if cmd == "setup" || cmd == "clangd" {
-    prepare("setup")
+    prepare("setup", windows)
     if cmd == "setup" {
-      let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
+      let zig = invoke(if windows { [":windows", "zig"] } else { ["bash", "-c", zig_script()] }, true).trim().to_owned()
       run([zig, "version"])
       for tool in ["clang-format" + suffix, "clang-tidy" + suffix, "clangd" + suffix, "ninja"] {
         run([tool, "--version"])
@@ -94,7 +98,7 @@ fn main {
     return
   }
   if cmd == "verify" {
-    let args = ["bash", "-c", testkit_script(), "kit", "verify", try! @utf8.decode(self_path())]
+    let args = if windows { [":windows", "verify"] } else { ["bash", "-c", testkit_script(), "kit", "verify", try! @utf8.decode(self_path())] }
     for j in 2..<argv.length() { args.push(argv[j]) }
     run(args)
     return
@@ -219,7 +223,7 @@ fn main {
     }
   }
   if files.is_empty() { stop("no C or C++ files") }
-  prepare("build")
+  prepare("build", windows)
   let fmt = ["clang-format" + suffix, "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
   if cmd == "fmt" && opt == "" { fmt.push("-i") } else {
     fmt.push("--dry-run")
@@ -246,10 +250,11 @@ fn main {
     kitflags.push("target/testkit/eaeb89c1ce9d354b0ba7eb921fd5712cdbd78adf/include")
   }
   if host {
+    if windows { stop("instrumentation requires Ubuntu") }
     run(["bash", "-c", testkit_script(), "kit", "prepare"])
 
   }
-  let sdk = invoke(["bash", "-c", "if [[ $(uname) == Darwin ]]; then xcrun --show-sdk-path; fi"], true).trim().to_owned()
+  let sdk = if windows { "" } else { invoke(["bash", "-c", "if [[ $(uname) == Darwin ]]; then xcrun --show-sdk-path; fi"], true).trim().to_owned() }
   let mut c_only = files.any(path => path.has_suffix(".c"))
   for idx in 0..<files.length() {
     if roles[idx] != "deferred" && roles[idx] != "header" && !files[idx].has_suffix(".c") {
@@ -282,8 +287,10 @@ fn main {
     }
     run(tidy)
   }
-  let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
-  run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^([A-Za-z]:/)?[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
+  let zig = invoke(if windows { [":windows", "zig"] } else { ["bash", "-c", zig_script()] }, true).trim().to_owned()
+  if windows { run([":windows", "path", zig]) } else {
+    run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^([A-Za-z]:/)?[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
+  }
   if triple != "" {
     flags.push("-target")
     flags.push(triple)
@@ -305,7 +312,9 @@ fn main {
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
-  run(["bash", "-c", "mkdir -p " + dir])
+  if windows { run([":windows", "mkdir", dir]) } else {
+    run(["bash", "-c", "mkdir -p " + dir])
+  }
   let graph = [
     "builddir = " + dir,
     "rule compile",
@@ -396,11 +405,19 @@ fn main {
   graph.push("default " + targets.join(" "))
   let path = dir + "/build.ninja"
   run([tool, "graph", path, graph.join("\n") + "\n"])
-  run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
+  if windows { run([":windows", "db", path, dir, triple, cmd]) } else {
+    run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
+  }
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
   if no_run {
     for exe in programs { println(exe) }
+    return
+  }
+  if windows && cmd == "test" {
+    let args = [":windows", "report", profile]
+    for exe in programs { args.push(exe) }
+    run(args)
     return
   }
   if cmd == "test" || profile == "rapid" || profile == "libfuzzer" {

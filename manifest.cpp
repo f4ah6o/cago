@@ -685,10 +685,116 @@ extern "C" int cago_manifest(int argc, char **argv) try {
 }
 
 #ifdef _WIN32
+static int windows_task(vector<string> args, string &text) {
+  const auto &op = args.at(1);
+  if (op == "tools") {
+    vector<string> tools{"clang-format", "clang-tidy"};
+    if (args.at(2) == "setup") tools.push_back("clangd");
+    for (auto &name : tools) {
+      string version;
+      smatch m;
+      require(!win::run({name, "--version"}, &version) &&
+              regex_search(version, m, regex("version +([0-9]+)")) && stoi(m[1]) >= 22,
+              name + " 22 or newer required");
+    }
+    string ignored;
+    return win::run({"ninja", "--version"}, &ignored);
+  }
+  if (op == "zig") {
+    return win::run({"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", R"PS(
+$ErrorActionPreference='Stop'
+$zig=Get-Command zig.exe -CommandType Application -ErrorAction SilentlyContinue
+if ($zig -and ((& $zig.Source version) -eq '0.14.1')) { $zig.Source.Replace('\','/'); exit 0 }
+if ($env:CAGO_WINDOWS_ARCH -eq 'ARM64') {
+  $arch='aarch64'
+  $hash='b5aac0ccc40dd91e8311b1f257717d8e3903b5fefb8f659de6d65a840ad1d0e7'
+} else {
+  $arch='x86_64'
+  $hash='554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c'
+}
+$base=if ($env:XDG_CACHE_HOME) { Join-Path $env:XDG_CACHE_HOME cago } else { "$HOME/.cache/cago" }
+$name="zig-$arch-windows-0.14.1"
+$exe="$base/$name/zig.exe"
+if (!(Test-Path -LiteralPath $exe)) {
+  if ($env:CAGO_OFFLINE -eq '1') { throw 'Zig unavailable offline' }
+  $tmp="$base/$([guid]::NewGuid())"
+  [void][IO.Directory]::CreateDirectory($tmp)
+  try {
+    curl.exe -q -fsSL --proto '=https' --retry 2 "https://ziglang.org/download/0.14.1/$name.zip" -o "$tmp/pkg.zip"
+    if ($LASTEXITCODE -or (Get-FileHash "$tmp/pkg.zip" -Algorithm SHA256).Hash -ne $hash) { throw 'Zig download or checksum failed' }
+    tar.exe -xf "$tmp/pkg.zip" -C $tmp
+    if ($LASTEXITCODE) { throw 'Zig extraction failed' }
+    if (!(Test-Path -LiteralPath $exe)) { [IO.Directory]::Move("$tmp/$name","$base/$name") }
+  } finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
+}
+if ((& $exe version) -ne '0.14.1') { throw 'Wrong Zig version' }
+$exe.Replace('\','/')
+)PS"}, &text);
+  }
+  if (op == "path") {
+    require(regex_match(args.at(2), regex("([A-Za-z]:/)?[a-zA-Z0-9_./+-]+")), "unsupported Zig path");
+    return 0;
+  }
+  if (op == "mkdir") {
+    fs::create_directories(args.at(2));
+    return 0;
+  }
+  if (op == "db") {
+    string db;
+    if (int rc = win::run({"ninja", "-f", args.at(2), "-t", "compdb", "compile", "c_compile", "vendor"}, &db)) return rc;
+    db = regex_replace(db, regex(R"re(("command": *")[^ "]+ c\+\+ )re"), "$1clang++ ");
+    db = regex_replace(db, regex(R"re(("command": *")[^ "]+ cc )re"), "$1clang ");
+    bool local = args.at(4).empty();
+    Path dest = (local ? Path(".") : Path(args.at(3))) / "compile_commands.json";
+    Path stamp = "target/.cago-compdb-copy";
+    if (local && fs::exists(dest) && (!fs::is_regular_file(stamp) || read_file(dest) != read_file(stamp))) {
+      cerr << "cago: preserving unmanaged compile_commands.json\n";
+      return args.at(5) == "compdb" ? 1 : 0;
+    }
+    if (local) write_file(stamp, db);
+    write_file(dest, db);
+    return 0;
+  }
+  if (op == "verify") {
+    for (string cmd : {"build", "test", "pbt", "fuzz"}) {
+      if ((cmd == "pbt" && !fs::is_directory("properties")) || (cmd == "fuzz" && !fs::is_directory("fuzz"))) continue;
+      vector<string> child{cago_path(), cmd};
+      child.insert(child.end(), args.begin()+2, args.end());
+      if (int rc = win::run(child)) return rc;
+    }
+    return 0;
+  }
+  if (op == "report") {
+    require(!fs::is_symlink("target/reports"), "report symlink");
+    fs::create_directories("target/reports");
+    ostringstream json, cases, xml;
+    int status = 0, failures = 0;
+    json << "[";
+    for (size_t i = 3; i < args.size(); ++i) {
+      int rc = win::run({args[i]});
+      json << (i == 3 ? "" : ",") << "{\"executable\":\"" << args[i] << "\",\"exit\":" << rc << "}";
+      cases << "<testcase name=\"" << args[i] << "\">";
+      if (rc) {
+        if (!status) status = rc;
+        ++failures;
+        cases << "<failure message=\"exit " << rc << "\"/>";
+      }
+      cases << "</testcase>\n";
+    }
+    xml << "<testsuite tests=\"" << args.size()-3 << "\" failures=\"" << failures << "\">\n" << cases.str() << "</testsuite>\n";
+    write_file("target/reports/results.json", json.str() + "]\n");
+    write_file("target/reports/junit.xml", xml.str());
+    return status;
+  }
+  throw runtime_error("unknown Windows task");
+}
+
 extern "C" int cago_win_run(int argc, char **argv, char **output) try {
   string text;
   int code;
-  if (string(argv[0]) == ":manifest") {
+  if (string(argv[0]) == ":windows") {
+    code = windows_task(vector<string>(argv, argv + argc), text);
+  } else if (string(argv[0]) == ":manifest") {
     ostringstream result;
     auto original = cout.rdbuf();
     if (output) cout.rdbuf(result.rdbuf());
