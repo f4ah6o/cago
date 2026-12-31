@@ -9,14 +9,12 @@ jobs:
       - uses: actions/checkout@v6
       - run: |
           Z=$(bash zig.sh)
-          ls /usr/lib/llvm-*/lib/clang/*/lib/linux/libclang_rt.{profile,asan,ubsan_standalone,fuzzer}-*.a || true
-          which llvm-cov-18 llvm-profdata-18 clang-tidy-18 clang-format-18 clangd-18 ninja || true
-          echo 'extern "C" int LLVMFuzzerTestOneInput(const unsigned char *x, unsigned long n) {return n ? *x : 0;}' > a.cpp
-          for args in '-fsanitize=address,undefined' '-fsanitize=fuzzer-no-link,address,undefined' '-fprofile-instr-generate -fcoverage-mapping'; do
+          echo 'int main(int n, char **v) {return v[n][n]/n;}' > a.cpp
+          for args in '-fsanitize=address,undefined' '-Xclang -fsanitize=address,undefined' '-fsanitize=fuzzer-no-link,address,undefined' '-fprofile-instr-generate -fcoverage-mapping' '-Xclang -fprofile-instrument=clang -Xclang -fcoverage-mapping'; do
             echo "$args"
-            "$Z" c++ -O0 $args -c a.cpp -o a.o && nm -u a.o | head -25 || true
+            "$Z" c++ -O0 $args -c a.cpp -o a.o && nm a.o | grep -E 'asan|ubsan|prf|cov|profc|profile' | head -25 || true
           done
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           export PATH=$HOME/.moon/bin:$PATH
-          moon build --target native --release --dry-run | tail -6
-          ls -l ~/.moon/lib | head -30
+          CC="$Z cc" moon build --target native --release --dry-run | head -12 || true
+          ls -l ~/.moon/lib/runtime | head -30
