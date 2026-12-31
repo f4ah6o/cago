@@ -6,6 +6,21 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 "$cli" new demo
 cd demo
+run_fuzzer() {
+  mkdir fuzz
+  cat > fuzz/input.cpp <<'CPP'
+#include <cstddef>
+#include <cstdint>
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
+  if (size > 0 && data[0] == 1) {
+    return 0;
+  }
+  return 0;
+}
+CPP
+  "$cli" fmt
+  "$cli" fuzz --seed 7 --cases 20
+}
 case "$1" in
 unit)
   "$cli" test
@@ -49,6 +64,16 @@ CPP
   "$cli" bench --release | tee "$work/out"
   grep integer "$work/out"
   ;;
+instrument)
+  "$cli" test --coverage
+  grep -q 'tests/example.cpp' target/reports/coverage.lcov
+  "$cli" test --sanitize
+  nm target/debug/.tests-sanitize/test0 > "$work/symbols"
+  grep -q __asan "$work/symbols"
+  grep -q __ubsan "$work/symbols"
+  run_fuzzer
+  test ! -e target/testkit/host
+  ;;
 advanced|frameworks)
   cat > tests/example.cpp <<'CPP'
 #include <cago/gtest.hpp>
@@ -69,18 +94,6 @@ CPP
   CAGO_OFFLINE=1 "$cli" pbt --rapidcheck --seed 7 --cases 12
   test ! -e target/testkit/host
   if [[ $1 == frameworks ]]; then exit 0; fi
-  mkdir fuzz
-  cat > fuzz/input.cpp <<'CPP'
-#include <cstddef>
-#include <cstdint>
-extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
-  if (size > 0 && data[0] == 1) {
-    return 0;
-  }
-  return 0;
-}
-CPP
-  "$cli" fmt
-  "$cli" fuzz --seed 7 --cases 20
+  run_fuzzer
   ;;
 esac
