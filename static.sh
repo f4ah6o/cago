@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 "$cli" new image
 cd image
+rm tests/example.cpp
 "$cli" add libpng
 grep 'name = "zlib"' Cago.lock
 "$cli" add sqlite

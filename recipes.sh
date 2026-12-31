@@ -6,6 +6,7 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 "$cli" new example
 cd example
+rm tests/example.cpp
 "$cli" add spdlog --version '^1.15.0'
 cat > src/main.cpp <<'CPP'
 #include <spdlog/spdlog.h>
@@ -39,7 +40,7 @@ CPP
 grep 'answer=42' "$work/combined.log"
 grep -q -- '-DFMT_HEADER_ONLY' compile_commands.json
 grep -q -- '-DSPDLOG_FMT_EXTERNAL' compile_commands.json
-mkdir tests
+mkdir -p tests
 cat > tests/sum.cpp <<'CPP'
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>

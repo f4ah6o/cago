@@ -76,3 +76,12 @@ void cago_tools(moonbit_bytes_t bytes) {
   if (root[0] != '/' || strchr(root, ':')) exit(1);
   if (setenv("CAGO_PRIVATE_TOOLS", root, 1)) exit(1);
 }
+
+moonbit_bytes_t cago_self(void) {
+  char path[4096];
+  ssize_t n = readlink("/proc/self/exe", path, sizeof(path));
+  if (n <= 0 || n == sizeof(path)) exit(1);
+  moonbit_bytes_t data = moonbit_make_bytes(n, 0);
+  memcpy(data, path, n);
+  return data;
+}

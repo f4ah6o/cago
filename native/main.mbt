@@ -27,11 +27,14 @@ fn prepare(mode : String) -> Unit {
   set_tools(@utf8.encode(invoke(["bash", "-c", tools_script(), "tools", mode], true)))
 }
 
+extern "C" fn self_path() -> Bytes = "cago_self"
+
 fn main {
   let argv = @env.args()
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
+    println("cago test [--coverage|--sanitize] | bench | verify | pbt --rapidcheck | fuzz --libfuzzer")
     println("cago pbt/fuzz [--seed N --cases N --replay FILE] | mutate [--limit N] | all three accept --timeout SECONDS")
     println("cago setup | clangd [ARGS] | compdb")
     println("cago add/update NAME [--version X.Y.Z | --path DIR | --git URL --rev SHA [--headers DIR]] | remove NAME | build/check/test/fmt/lint --workspace")
@@ -78,11 +81,20 @@ fn main {
     run([tool, cmd, if cmd == "new" { argv[2] } else { "" }, ""])
     return
   }
+  if cmd == "verify" {
+    let args = ["bash", "-c", testkit_script(), "kit", "verify", try! @utf8.decode(self_path())]
+    for j in 2..<argv.length() { args.push(argv[j]) }
+    run(args)
+    return
+  }
+  let mut profile = "normal"
+  let mut seed = "1"
+  let mut cases = "100"
   let quality = ["pbt", "fuzz", "mutate"].contains(cmd)
-  let testing = cmd == "test" || quality
-  let suite = if cmd == "pbt" { "properties" } else if cmd == "fuzz" { "fuzz" } else { "tests" }
+  let testing = cmd == "test" || cmd == "bench" || quality
+  let suite = if cmd == "bench" { "benches" } else if cmd == "pbt" { "properties" } else if cmd == "fuzz" { "fuzz" } else { "tests" }
   let runner = [tool, "quality", cmd]
-  if !quality && !["compdb", "fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
+  if !quality && !["bench", "compdb", "fmt", "lint", "check", "build", "run", "test"].contains(cmd) {
     stop("invalid command")
   }
   let mut opt = ""
@@ -93,9 +105,17 @@ fn main {
     let flag = argv[i]
     if flag == "--locked" && locked == "" {
       locked = "locked"
+    } else if cmd == "test" && profile == "normal" && (flag == "--coverage" || flag == "--sanitize") {
+      profile = if flag == "--coverage" { "coverage" } else { "sanitize" }
+    } else if cmd == "pbt" && flag == "--rapidcheck" {
+      profile = "rapid"
+    } else if cmd == "fuzz" && flag == "--libfuzzer" {
+      profile = "libfuzzer"
     } else if quality && ["--seed", "--cases", "--timeout", "--limit", "--replay"].contains(flag) && i + 1 < argv.length() {
       i = i + 1
       if argv[i] == "--" { stop("invalid option value") }
+      if flag == "--cases" { cases = argv[i] }
+      if flag == "--seed" { seed = argv[i] }
       runner.push(flag)
       runner.push(argv[i])
     } else if flag == "--target" && cmd == "build" && triple == "" && i + 1 < argv.length() {
@@ -110,6 +130,12 @@ fn main {
       stop("invalid option")
     }
     i = i + 1
+  }
+  if profile == "rapid" || profile == "libfuzzer" {
+    if runner.contains("--replay") || runner.contains("--limit") || runner.contains("--timeout") {
+      stop("this backend supports --cases and --seed")
+    }
+    run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
   }
   let helper = [tool, cmd, opt, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()
@@ -132,12 +158,15 @@ fn main {
   let vendors : Map[String, Array[String]] = Map([])
   let includes : Array[String] = []
   let pinned : Array[String] = []
+  let kits : Array[String] = []
   let files : Array[String] = []
   let roles : Array[String] = []
   for i in 1..<rows.length() {
     if rows[i] == "" { continue }
     let pair = rows[i].split(" ").map(s => s.to_owned()).collect()
-    if pair[0] == "include" {
+    if pair[0] == "kit" {
+      kits.push(pair[1])
+    } else if pair[0] == "include" {
       flags.push("-I" + pair[1])
     } else if pair[0] == "pinned" {
       includes.push("-I" + pair[1])
@@ -175,10 +204,26 @@ fn main {
   for file in files { fmt.push(file) }
   run(fmt)
   if cmd == "fmt" { return }
+  let host = profile != "normal" || kits.contains("gtest")
+  let kitflags : Array[String] = []
+  if !kits.is_empty() {
+    kitflags.push("-isystem")
+    kitflags.push("target/testkit/include")
+  }
+  if kits.contains("mock") {
+    kitflags.push("-isystem")
+    kitflags.push("target/testkit/eaeb89c1ce9d354b0ba7eb921fd5712cdbd78adf/include")
+  }
+  if host {
+    run(["bash", "-c", testkit_script(), "kit", "prepare"])
+    kitflags.push("-isystem")
+    kitflags.push("target/testkit/host/usr/include")
+  }
   let c_only = files.any(path => path.has_suffix(".c")) &&
     !files.any(path => path.has_suffix(".cpp") || path.has_suffix(".cc") || path.has_suffix(".cxx"))
   for idx in 0..<files.length() {
     let file = files[idx]
+    if roles[idx] == "deferred" { continue }
     let is_c = file.has_suffix(".c") || (c_only && file.has_suffix(".h"))
     let language = if roles[idx] == "header" {
       if is_c { "-xc-header" } else { "-xc++-header" }
@@ -188,6 +233,9 @@ fn main {
     for path in pinned {
       tidy.push("-isystem")
       tidy.push(path)
+    }
+    if testing && roles[idx] == suite {
+      for flag in kitflags { tidy.push(flag) }
     }
     run(tidy)
   }
@@ -200,20 +248,31 @@ fn main {
   for path in pinned { flags.push("-I" + path) }
   let cflags = flags.copy()
   cflags[0] = "-std=c17"
-  let cc = zig + " cc " + cflags.join(" ")
+  let prefix = "env LD_LIBRARY_PATH=target/testkit/host/usr/lib/$$(uname -m)-linux-gnu target/testkit/host/usr/bin/"
+  let instrument = match profile {
+    "coverage" => " -fprofile-instr-generate -fcoverage-mapping "
+    "sanitize" => " -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "
+    "libfuzzer" => " -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all "
+    _ => " "
+  }
+  let cc = (if host { prefix + "clang-18" } else { zig + " cc" }) + instrument + cflags.join(" ")
   let vendor_cc = zig + " cc -std=gnu17 " + (if release { "-O3 -DNDEBUG " } else { "-O0 -g " }) +
     (if triple == "" { "" } else { "-target " + triple + " " }) + includes.join(" ")
-  let compiler = zig + " c++ " + flags.join(" ")
-  let dir = out + (if testing { "/." + suite } else { "/.objects" })
+  let compiler = (if host { prefix + "clang++-18" } else { zig + " c++" }) + instrument + flags.join(" ")
+  let mut link = ""
+  if kits.contains("gtest") { link = link + " -Ltarget/testkit/host/usr/lib/$$(uname -m)-linux-gnu -lgmock -lgtest_main -lgtest -pthread" }
+  if profile == "rapid" { link = link + " -Ltarget/testkit/host/usr/lib/$$(uname -m)-linux-gnu -lrapidcheck -pthread" }
+  if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
+  let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
   run(["mkdir", "-p", dir])
   let graph = [
     "builddir = " + dir,
     "rule compile",
-    "  command = " + compiler + " -MD -MF $out.d -c $in -o $out",
+    "  command = " + compiler + " $kit -MD -MF $out.d -c $in -o $out",
     "  depfile = $out.d",
     "  deps = gcc",
     "rule c_compile",
-    "  command = " + cc + " -MD -MF $out.d -c $in -o $out",
+    "  command = " + cc + " $kit -MD -MF $out.d -c $in -o $out",
     "  depfile = $out.d",
     "  deps = gcc",
     "rule vendor",
@@ -223,22 +282,23 @@ fn main {
     "rule archive",
     "  command = rm -f $out && " + zig + " ar rcs $out $in",
     "rule link",
-    "  command = " + compiler + " $in -o $out",
+    "  command = " + compiler + " $in -o $out" + link,
   ]
   let common : Array[String] = []
   let mains : Array[String] = []
   let tests : Array[String] = []
   let targets : Array[String] = []
   for i in 0..<files.length() {
-    if roles[i] == "header" { continue }
+    if roles[i] == "header" || roles[i] == "deferred" { continue }
     let obj = dir + "/unit" + i.to_string() + ".o"
     let rule = if files[i].has_suffix(".c") { "c_compile" } else { "compile" }
     graph.push("build " + obj + ": " + rule + " " + files[i])
+    if testing && roles[i] == suite { graph.push("  kit = " + kitflags.join(" ")) }
     targets.push(obj)
     match roles[i] {
       "src" => common.push(obj)
       "main" => mains.push(obj)
-      "tests" | "properties" | "fuzz" => if roles[i] == suite { tests.push(obj) }
+      "tests" | "properties" | "fuzz" | "benches" => if roles[i] == suite { tests.push(obj) }
       _ => ()
     }
   }
@@ -279,11 +339,23 @@ fn main {
   run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
-  if quality {
+  if cmd == "test" || profile == "rapid" || profile == "libfuzzer" {
+    let args = ["bash", "-c", testkit_script(), "kit"]
+    if cmd == "test" {
+      args.push("report")
+      args.push(profile)
+    } else {
+      args.push(profile)
+      args.push(seed)
+      args.push(cases)
+    }
+    for exe in programs { args.push(exe) }
+    run(args)
+  } else if quality {
     runner.push("--")
     for exe in programs { runner.push(exe) }
     run(runner)
-  } else if cmd == "run" || cmd == "test" {
+  } else if cmd == "run" || cmd == "bench" {
     for exe in programs { run([exe]) }
   }
 }

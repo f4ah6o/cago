@@ -1,0 +1,99 @@
+set -euo pipefail
+action=$1
+shift
+root=target/testkit/host
+multi=$(uname -m)-linux-gnu
+export LD_LIBRARY_PATH="$PWD/$root/usr/lib/$multi${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ $action == prepare ]]; then
+  [[ ! -L target/testkit && ! -L $root ]] || exit 1
+  mkdir -p target/testkit
+  exec 8>target/testkit/.setup.lock
+  flock 8
+  if [[ ! -e $root/.ready ]]; then
+    [[ ${CAGO_OFFLINE:-0} != 1 ]] || { echo "cago: missing host test tools offline" >&2; exit 1; }
+    tmp=$(mktemp -d target/testkit/tmp.XXXXXX)
+    trap 'rm -rf "$tmp"' EXIT
+    (
+      cd "$tmp"
+      packages=(clang-18 libclang-rt-18-dev llvm-18 libclang-common-18-dev librapidcheck-dev libgtest-dev libgmock-dev)
+      apt-get -s --no-install-recommends install "${packages[@]}" > plan
+      mapfile -t extra < <(awk '/^Inst / {print $2}' plan)
+      apt-get -o APT::Get::AllowUnauthenticated=false download "${packages[@]}" "${extra[@]}" >&2
+      for pkg in *.deb; do dpkg-deb -x "$pkg" tree; done
+      touch tree/.ready
+    )
+    mv -T "$tmp/tree" "$root"
+  fi
+  "$root/usr/bin/clang++-18" --version
+  exit 0
+fi
+if [[ $action == verify ]]; then
+  cli=$1
+  shift
+  "$cli" build "$@"
+  "$cli" test "$@"
+  for item in properties:pbt fuzz:fuzz; do
+    [[ ! -d ${item%:*} ]] || "$cli" "${item#*:}" "$@"
+  done
+  exit 0
+fi
+if [[ $action == rapid ]]; then
+  export RC_PARAMS="seed=$1 max_success=$2"
+  shift 2
+  for exe; do "$exe"; done
+  exit 0
+fi
+if [[ $action == libfuzzer ]]; then
+  seed=$1 runs=$2
+  shift 2
+  for exe; do
+    dir="target/libfuzzer/${exe##*/}"
+    mkdir -p "$dir"
+    opts=()
+    if [[ -d corpus ]]; then opts+=(corpus); fi
+    "$exe" "-seed=$seed" "-runs=$runs" -max_len=4096 -timeout=2 "-artifact_prefix=$dir/" "$dir" "${opts[@]}"
+  done
+  exit 0
+fi
+[[ $action == report ]] || exit 1
+profile=$1
+shift
+dir=target/reports
+[[ ! -L $dir ]] || exit 1
+mkdir -p "$dir"
+tmp=$(mktemp -d "$dir/tmp.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+echo '[' > "$tmp/results.json"
+status=0 failures=0 sep=''
+objects=()
+for exe; do
+  rc=0
+  LLVM_PROFILE_FILE="$tmp/${exe##*/}-%p.profraw" "$exe" || rc=$?
+  objects+=(-object "$exe")
+  printf '%s{"executable":"%s","exit":%d}\n' "$sep" "$exe" "$rc" >> "$tmp/results.json"
+  sep=,
+  printf '<testcase name="%s">' "$exe" >> "$tmp/body"
+  if (( rc != 0 )); then
+    if (( status == 0 )); then status=$rc; fi
+    failures=$((failures+1))
+    printf '<failure message="exit %s"/>' "$rc" >> "$tmp/body"
+  fi
+  echo '</testcase>' >> "$tmp/body"
+done
+echo ']' >> "$tmp/results.json"
+{
+  printf '<testsuite tests="%d" failures="%d">\n' "$#" "$failures"
+  cat "$tmp/body"
+  echo '</testsuite>'
+} > "$tmp/junit.xml"
+for file in results.json junit.xml; do mv -T "$tmp/$file" "$dir/$file"; done
+if [[ $profile == coverage && $status == 0 ]]; then
+  "$root/usr/bin/llvm-profdata-18" merge -sparse "$tmp"/*.profraw -o "$tmp/all.profdata"
+  cov=("$root/usr/bin/llvm-cov-18" report "${objects[@]}" "-instr-profile=$tmp/all.profdata" '-ignore-filename-regex=(/target/|/usr/)')
+  "${cov[@]}" | tee "$tmp/coverage.txt"
+  cov[1]=export
+  "${cov[@]}" -format=lcov > "$tmp/coverage.lcov"
+  mv -T "$tmp/coverage.lcov" "$dir/coverage.lcov"
+  mv -T "$tmp/coverage.txt" "$dir/coverage.txt"
+fi
+exit "$status"
