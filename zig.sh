@@ -5,6 +5,7 @@ if command -v zig >/dev/null && [ "$(zig version)" = "$version" ]; then
     exit 0
 fi
 os=linux
+suffix=tar.xz
 case "$(uname -sm)" in
     MINGW*|MSYS*)
         os=windows
@@ -35,7 +36,7 @@ if [ ! -x "$exe" ]; then
     [ "${CAGO_OFFLINE:-0}" != 1 ] || { echo "Zig unavailable offline" >&2; exit 1; }
     temp=$(mktemp -d "$base/.tmp.XXXXXX")
     trap 'rm -rf "$temp"' EXIT
-    curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 "https://ziglang.org/download/$version/$name.${suffix:-tar.xz}" -o "$temp/pkg"
+    curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 "https://ziglang.org/download/$version/$name.$suffix" -o "$temp/pkg"
     printf '%s  %s\n' "$sum" "$temp/pkg" | sha256sum -c - >&2
     if [ "$os" = windows ]; then
         "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$temp/pkg" -C "$temp"

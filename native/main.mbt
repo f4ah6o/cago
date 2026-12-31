@@ -305,7 +305,7 @@ fn main {
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
-  run(["bash", "-c", "mkdir -p "+dir])
+  run(["bash", "-c", "mkdir -p " + dir])
   let graph = [
     "builddir = " + dir,
     "rule compile",
