@@ -34,6 +34,7 @@ fn main {
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
+    println("cago test|pbt --no-run [--target TRIPLE]")
     println("cago test [--coverage|--sanitize] | bench | verify | pbt --rapidcheck | fuzz --libfuzzer")
     println("cago pbt/fuzz [--seed N --cases N --replay FILE] | mutate [--limit N] | all three accept --timeout SECONDS")
     println("cago setup | clangd [ARGS] | compdb")
@@ -100,6 +101,7 @@ fn main {
   let mut opt = ""
   let mut locked = ""
   let mut triple = ""
+  let mut no_run = false
   let mut i = 2
   while i < argv.length() {
     let flag = argv[i]
@@ -118,10 +120,12 @@ fn main {
       if flag == "--seed" { seed = argv[i] }
       runner.push(flag)
       runner.push(argv[i])
-    } else if flag == "--target" && cmd == "build" && triple == "" && i + 1 < argv.length() {
+    } else if flag == "--no-run" && (cmd == "test" || cmd == "pbt") && !no_run {
+      no_run = true
+    } else if flag == "--target" && ["build", "test", "pbt"].contains(cmd) && triple == "" && i + 1 < argv.length() {
       i = i + 1
       triple = argv[i]
-      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu"].contains(triple) {
+      if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu", "aarch64-windows-gnu", "x86_64-macos", "aarch64-macos"].contains(triple) {
         stop("unsupported target")
       }
     } else if opt == "" && flag == (if cmd == "fmt" { "--check" } else { "--release" }) {
@@ -131,7 +135,11 @@ fn main {
     }
     i = i + 1
   }
-  let helper = [tool, cmd, opt, locked]
+  if triple != "" && testing && !no_run { stop("cross tests require --no-run") }
+  if triple != "" && (profile == "coverage" || profile == "sanitize") {
+    stop("instrumentation requires native tests")
+  }
+  let helper = [tool, cmd, if profile == "rapid" { "rapid" } else { opt }, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()
   let meta = rows[0].split(" ").map(s => s.to_owned()).collect()
   let release = opt == "--release"
@@ -152,13 +160,23 @@ fn main {
   let vendors : Map[String, Array[String]] = Map([])
   let includes : Array[String] = []
   let pinned : Array[String] = []
+  let kitflags : Array[String] = []
+  let kitroots : Array[String] = []
+  let kitsources : Array[String] = []
   let kits : Array[String] = []
   let files : Array[String] = []
   let roles : Array[String] = []
   for i in 1..<rows.length() {
     if rows[i] == "" { continue }
     let pair = rows[i].split(" ").map(s => s.to_owned()).collect()
-    if pair[0] == "kit" {
+    if pair[0] == "kitinclude" {
+      kitflags.push("-isystem")
+      kitflags.push(pair[1])
+    } else if pair[0] == "kitroot" {
+      kitroots.push("-I" + pair[1])
+    } else if pair[0] == "kitsrc" {
+      kitsources.push(pair[1])
+    } else if pair[0] == "kit" {
       kits.push(pair[1])
     } else if pair[0] == "include" {
       flags.push("-I" + pair[1])
@@ -174,7 +192,7 @@ fn main {
       archives.push(pair[1])
       outputs[pair[1]] = pair[2]
     } else if pair[0] == "defines" || pair[0] == "unix_defines" {
-      if pair[0] == "defines" || triple != "x86_64-windows-gnu" {
+      if pair[0] == "defines" || !triple.has_suffix("-windows-gnu") {
         defines[pair[1]] = defines.get(pair[1]).unwrap_or("") + " -D" + pair[2]
       }
     } else if pair[0] == "vendor" {
@@ -206,8 +224,7 @@ fn main {
     }
     run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
   }
-  let host = profile != "normal" || kits.contains("gtest")
-  let kitflags : Array[String] = []
+  let host = profile == "coverage" || profile == "sanitize" || profile == "libfuzzer"
   if !kits.is_empty() {
     kitflags.push("-isystem")
     kitflags.push("target/testkit/include")
@@ -218,8 +235,7 @@ fn main {
   }
   if host {
     run(["bash", "-c", testkit_script(), "kit", "prepare"])
-    kitflags.push("-isystem")
-    kitflags.push("target/testkit/host/usr/include")
+
   }
   let mut c_only = files.any(path => path.has_suffix(".c"))
   for idx in 0..<files.length() {
@@ -266,8 +282,6 @@ fn main {
     (if triple == "" { "" } else { "-target " + triple + " " }) + includes.join(" ")
   let compiler = (if host { prefix + "clang++-18" } else { zig + " c++" }) + instrument + flags.join(" ")
   let mut link = ""
-  if kits.contains("gtest") { link = link + " -Ltarget/testkit/host/usr/lib/$$(uname -m)-linux-gnu -lgmock -lgtest_main -lgtest -pthread" }
-  if profile == "rapid" { link = link + " -Ltarget/testkit/host/usr/lib/$$(uname -m)-linux-gnu -lrapidcheck -pthread" }
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
   run(["mkdir", "-p", dir])
@@ -291,6 +305,25 @@ fn main {
     "  command = " + compiler + " $in -o $out" + link,
   ]
   let common : Array[String] = []
+  if !kitsources.is_empty() {
+    let driver = if host { prefix + "clang++-18" } else { zig + " c++" + (if triple == "" { "" } else { " -target " + triple }) }
+    graph.push("pool framework_jobs")
+    graph.push("  depth = 2")
+    graph.push("rule framework")
+    graph.push("  command = " + driver + " -std=c++17 -O0 -g0 " + kitflags.join(" ") + " " + kitroots.join(" ") + " -MD -MF $out.d -c $in -o $out")
+    graph.push("  pool = framework_jobs")
+    graph.push("  depfile = $out.d")
+    graph.push("  deps = gcc")
+    let objects : Array[String] = []
+    for i in 0..<kitsources.length() {
+      let obj = dir + "/framework-" + i.to_string() + ".o"
+      graph.push("build " + obj + ": framework " + kitsources[i])
+      objects.push(obj)
+    }
+    let lib = dir + "/framework.a"
+    graph.push("build " + lib + ": archive " + objects.join(" "))
+    common.push(lib)
+  }
   let mains : Array[String] = []
   let tests : Array[String] = []
   let targets : Array[String] = []
@@ -329,12 +362,12 @@ fn main {
   if testing {
     if tests.is_empty() { stop("no tests found in " + suite) }
     for i in 0..<tests.length() {
-      let exe = dir + "/test" + i.to_string()
+      let exe = dir + "/test" + i.to_string() + (if triple.has_suffix("-windows-gnu") { ".exe" } else { "" })
       graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" "))
       programs.push(exe)
     }
   } else if cmd != "lint" && cmd != "check" {
-    let exe = out + "/" + meta[0] + (if triple == "x86_64-windows-gnu" { ".exe" } else { "" })
+    let exe = out + "/" + meta[0] + (if triple.has_suffix("-windows-gnu") { ".exe" } else { "" })
     graph.push("build " + exe + ": link " + mains.join(" ") + " " + common.join(" "))
     programs.push(exe)
   }
@@ -345,6 +378,10 @@ fn main {
   run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
+  if no_run {
+    for exe in programs { println(exe) }
+    return
+  }
   if cmd == "test" || profile == "rapid" || profile == "libfuzzer" {
     let args = ["bash", "-c", testkit_script(), "kit"]
     if cmd == "test" {

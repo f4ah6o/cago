@@ -67,8 +67,8 @@ CAGO_PROPERTY("identity", [](int x) { RC_ASSERT(x + 0 == x); })
 
 Use the standard LLVMFuzzerTestOneInput signature for a libFuzzer harness.
 Cago recognizes the property header and the libFuzzer callback automatically. Use a single backend per suite. The default stdin-based runners remain available.
-Optional header frameworks are fetched at pinned Git commits. GoogleTest,
-RapidCheck, libFuzzer, coverage and sanitizer profiles use host Clang 18
+Optional frameworks are fetched at pinned Git commits. Cago builds GoogleTest, GoogleMock and RapidCheck with zig c++ and caches the objects in the suite directory.
+Only libFuzzer, coverage and sanitizer profiles use host Clang 18
 and packages downloaded from the Ubuntu 24.04 APT index into target/testkit.
 These optional packages follow the host package index and are outside
 Cago.lock. Set CAGO_OFFLINE=1 after provisioning. The default compiler
@@ -134,9 +134,12 @@ when network access must be disabled.
 
 Run `cago build --release --target aarch64-linux-musl`. Artifacts go in
 target/TRIPLE/PROFILE. Also accepted are x86_64-linux-musl, aarch64-linux-gnu
-and x86_64-windows-gnu. Only the AArch64 musl artifact is inspected in CI.
-Lint uses host headers. Cross compilation is build-only. Run and test use
-the native host.
+plus x86_64 and aarch64 with either -windows-gnu or -macos.
+Lint uses host headers. Use `cago test --no-run --target aarch64-macos` or
+`cago pbt --no-run --target x86_64-windows-gnu` to build test binaries for
+another machine. Cago prints their paths and skips execution. Run them on
+the destination OS. The CLI itself still requires Linux. Cross builds
+exclude host instrumentation.
 
 ## Editing dependencies
 

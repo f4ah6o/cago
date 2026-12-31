@@ -56,6 +56,8 @@ TEST(Math, Sum) { EXPECT_EQ(1 + 2, 3); }
 CPP
   "$cli" fmt
   "$cli" test
+  grep -F "zig c++ -std=c++17" target/debug/.tests/build.ninja
+  CAGO_OFFLINE=1 "$cli" test
   mkdir properties
   cat > properties/check.cpp <<'CPP'
 #include <cago/property.hpp>
@@ -63,6 +65,9 @@ CAGO_PROPERTY("identity", [](int x) { RC_ASSERT(x + 0 == x); })
 CPP
   "$cli" fmt
   "$cli" pbt --seed 7 --cases 12
+  grep -F "zig c++ -std=c++17" target/debug/.properties-rapid/build.ninja
+  CAGO_OFFLINE=1 "$cli" pbt --rapidcheck --seed 7 --cases 12
+  test ! -e target/testkit/host
   mkdir fuzz
   cat > fuzz/input.cpp <<'CPP'
 #include <cstddef>
