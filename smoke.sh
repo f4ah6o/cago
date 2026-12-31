@@ -32,6 +32,10 @@ echo 'int main() { return 7; }' > tests/pass.cpp
 status=0
 "$cli" test || status=$?
 test "$status" = 7
+grep '"source":"tests/pass.cpp"' target/reports/results.json
+grep '"exit":7' target/reports/results.json
+grep 'failures="1"' target/reports/junit.xml
+grep 'file="tests/pass.cpp"' target/reports/junit.xml
 echo 'int main() { return 0; } // NOLINT' > tests/pass.cpp
 reject "$cli" check
 echo 'int main() { int unused; }' > tests/pass.cpp

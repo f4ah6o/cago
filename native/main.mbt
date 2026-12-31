@@ -166,7 +166,7 @@ fn main {
     return
   }
   if cmd == "verify" {
-    let args = if windows { [":windows", "verify"] } else { ["bash", "-c", testkit_script(), "kit", "verify", try! @utf8.decode(self_path())] }
+    let args = [tool, "__task", "verify"]
     for j in 2..<argv.length() { args.push(argv[j]) }
     run(args)
     return
@@ -323,9 +323,7 @@ fn main {
     if runner.contains("--replay") || runner.contains("--limit") || runner.contains("--timeout") {
       stop("this backend supports --cases and --seed")
     }
-    if windows { run([":windows", "validate", cases, seed]) } else {
-      run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
-    }
+    run([tool, "__task", "validate", cases, seed])
   }
   let host = profile == "coverage" || profile == "sanitize" || profile == "libfuzzer"
   if !kits.is_empty() {
@@ -349,9 +347,7 @@ fn main {
   }
   let tidy_base_flags = flags.copy()
   let zig = invoke(if windows { [":windows", "zig"] } else { ["bash", "-c", zig_script()] }, true).trim().to_owned()
-  if windows { run([":windows", "path", zig]) } else {
-    run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^([A-Za-z]:/)?[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
-  }
+  run([tool, "__task", "path", zig])
   if triple != "" {
     flags.push("-target")
     flags.push(triple)
@@ -360,7 +356,7 @@ fn main {
   let cflags = flags.copy()
   cflags[0] = "-std=c17"
   let prefix = "env LD_LIBRARY_PATH=target/testkit/host/usr/lib/$$(uname -m)-linux-gnu target/testkit/host/usr/bin/"
-  if sdk != "" { run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "sdk", sdk]) }
+  if sdk != "" { run([tool, "__task", "sdk", sdk]) }
   let sysroot = if host && sdk != "" { " -isysroot '" + sdk + "'" } else { "" }
   let host_cc = if llvm == "" { prefix + "clang-18" } else { llvm + "/clang" }
   let host_cpp = if llvm == "" { prefix + "clang++-18" } else { llvm + "/clang++" }
@@ -380,9 +376,7 @@ fn main {
     link = link + " --ld-path=/opt/homebrew/opt/lld/bin/ld64.lld"
   }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
-  if windows { run([":windows", "mkdir", dir]) } else {
-    run(["bash", "-c", "mkdir -p " + dir])
-  }
+  run([tool, "__task", "mkdir", dir])
   let self_cmd = ninja_quote(try! @utf8.decode(self_path()), windows)
   let graph = [
     "builddir = " + dir,
@@ -580,9 +574,7 @@ fn main {
       indices.push(found)
     }
     let ex_dir = out + "/examples"
-    if windows { run([":windows", "mkdir", ex_dir]) } else {
-      run(["mkdir", "-p", ex_dir])
-    }
+    run([tool, "__task", "mkdir", ex_dir])
     for idx in indices {
       let exe = ex_dir + "/" + example_names[idx] + (if win_target { ".exe" } else { "" })
       graph.push("build " + exe + ": link " + examples[idx] + " " + common.join(" ") + tidy_gate)
@@ -597,45 +589,36 @@ fn main {
   graph.push("default " + targets.join(" "))
   let path = dir + "/build.ninja"
   run([tool, "graph", path, graph.join("\n") + "\n"])
-  if windows { run([":windows", "db", path, dir, triple, cmd]) } else {
-    run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
-  }
+  run([tool, "__task", "db", path, dir, triple, cmd])
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
   if no_run {
     for exe in programs { println(exe) }
     return
   }
-  if windows && profile == "rapid" {
-    let args = [":windows", "rapid", seed, cases]
+  if profile == "rapid" {
+    let args = [tool, "__task", "rapid", seed, cases]
     for exe in programs { args.push(exe) }
     run(args)
     return
   }
-  if windows && cmd == "test" {
-    let args = [":windows", "report", profile]
+  if cmd == "test" {
+    let args = [tool, "__task", "report", profile]
     for i in 0..<programs.length() {
       args.push(programs[i])
       args.push(test_sources[i])
     }
     run(args)
+    if profile == "coverage" {
+      let cov = ["bash", "-c", testkit_script(), "kit", "coverage"]
+      for exe in programs { cov.push(exe) }
+      run(cov)
+    }
     return
   }
-  if cmd == "test" || profile == "rapid" || profile == "libfuzzer" {
-    let args = ["bash", "-c", testkit_script(), "kit"]
-    if cmd == "test" {
-      args.push("report")
-      args.push(profile)
-      for i in 0..<programs.length() {
-        args.push(programs[i])
-        args.push(test_sources[i])
-      }
-    } else {
-      args.push(profile)
-      args.push(seed)
-      args.push(cases)
-      for exe in programs { args.push(exe) }
-    }
+  if profile == "libfuzzer" {
+    let args = ["bash", "-c", testkit_script(), "kit", "libfuzzer", seed, cases]
+    for exe in programs { args.push(exe) }
     run(args)
   } else if quality {
     runner.push("--")

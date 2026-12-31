@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-for file in zig.sh tools.sh db.sh testkit.sh; do
+for file in zig.sh tools.sh testkit.sh; do
   { echo "fn ${file%.*}_script() -> String {"; echo "  let script ="; sed "s/^/    #|/" "$file"; echo "  script"; echo "}"; } > "native/${file%.*}_generated.mbt"
 done
 mkdir -p target/native
