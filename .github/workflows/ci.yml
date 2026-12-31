@@ -103,6 +103,7 @@ jobs:
       - run: bash quality.sh
       - run: bash integration.sh frameworks
       - run: test -x /opt/homebrew/opt/llvm/bin/clang++ || brew install llvm
+      - run: test -x /opt/homebrew/opt/lld/bin/ld64.lld || brew install lld
       - run: CAGO_OFFLINE=1 bash integration.sh instrument
   windows-build:
     runs-on: ubuntu-24.04

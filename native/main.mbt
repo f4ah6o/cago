@@ -316,6 +316,9 @@ fn main {
   let compiler = (if host { host_cpp + sysroot } else { zig + " c++" }) + instrument + flags.join(" ")
   let mut link = ""
   if profile == "libfuzzer" { link = link + " -fsanitize=fuzzer" }
+  if profile == "libfuzzer" && llvm == "/opt/homebrew/opt/llvm/bin" {
+    link = link + " -fuse-ld=/opt/homebrew/opt/lld/bin/ld64.lld"
+  }
   let dir = out + (if testing { "/." + suite + (if profile == "normal" { "" } else { "-" + profile }) } else { "/.objects" })
   if windows { run([":windows", "mkdir", dir]) } else {
     run(["bash", "-c", "mkdir -p " + dir])
