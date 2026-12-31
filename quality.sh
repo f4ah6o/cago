@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $(uname) == Darwin ]]; then sha256sum() { shasum -a 256 "$@"; }; fi
 cli=$PWD/cago
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

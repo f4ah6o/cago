@@ -5,6 +5,7 @@ root=target/testkit/host
 multi=$(uname -m)-linux-gnu
 export LD_LIBRARY_PATH="$PWD/$root/usr/lib/$multi${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 if [[ $action == prepare ]]; then
+  [[ $(uname) == Linux ]] || { echo "Cago instrumentation requires Linux with Ubuntu 24.04 packages" >&2; exit 1; }
   [[ ! -L target/testkit && ! -L $root ]] || exit 1
   mkdir -p target/testkit
   exec 8>target/testkit/.setup.lock

@@ -9,6 +9,10 @@ ready() {
     done
 }
 if ready && [[ ${CAGO_FORCE_TOOLS:-0} != 1 ]]; then exit 0; fi
+if [[ $(uname) == Darwin ]]; then
+    echo "Cago requires ${tools[*]} on PATH (LLVM 18)" >&2
+    exit 1
+fi
 mkdir -p "$base"
 exec 8>"$base/.tools.lock"
 flock 8

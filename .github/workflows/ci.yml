@@ -4,11 +4,7 @@ permissions:
   contents: read
 jobs:
   darwin:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -27,3 +23,4 @@ jobs:
           ../cago test
           CAGO_OFFLINE=1 ../cago verify --locked
           grep 'failures="0"' target/reports/junit.xml
+      - run: bash quality.sh

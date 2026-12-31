@@ -1,6 +1,9 @@
 #pragma once
 #include <algorithm>
 #include <random>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -36,7 +39,7 @@ void save(const fs::path &p, const string &data) {
   check(f.good(), "cannot write " + p.string());
 }
 
-int execute(vector<string> args, const string &input, bool building = false) {
+int execute(vector<string> args, const string &input, unsigned seconds = 0) {
   FILE *stream = tmpfile();
   check(stream, "tmpfile failed");
   check(fwrite(input.data(), 1, input.size(), stream) == input.size(), "stdin write failed");
@@ -45,7 +48,8 @@ int execute(vector<string> args, const string &input, bool building = false) {
   check(pid >= 0, "fork failed");
   if (!pid) {
     if (dup2(fileno(stream), STDIN_FILENO) < 0) _exit(126);
-    if (building) {
+    if (seconds && setpgid(0, 0)) _exit(126);
+    if (!seconds) {
       if (auto root = getenv("CAGO_PRIVATE_TOOLS"))
         args[0] = string(root) + "/usr/bin/ninja";
     }
@@ -57,7 +61,26 @@ int execute(vector<string> args, const string &input, bool building = false) {
   }
   fclose(stream);
   int status;
-  check(waitpid(pid, &status, 0) == pid, "wait failed");
+  auto until = chrono::steady_clock::now() + chrono::seconds(seconds);
+  bool timed_out = false;
+  unsigned delay = 100;
+  for (;;) {
+    pid_t result = waitpid(pid, &status, seconds ? WNOHANG : 0);
+    if (result == pid) break;
+    if (result < 0 && errno == EINTR) continue;
+    check(result == 0, "wait failed");
+    if (chrono::steady_clock::now() >= until) {
+      // A child may spawn helpers that keep the input or output descriptors open.
+      kill(-pid, SIGKILL);
+      kill(pid, SIGKILL);
+      timed_out = true;
+      seconds = 0;
+    } else {
+      usleep(delay);
+      delay = min(delay * 2, 10000u);
+    }
+  }
+  if (timed_out) return 124;
   int rc = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
   check(rc < 125 || rc > 127, "runner failed or reserved exit code 125..127");
   return rc;
@@ -69,7 +92,7 @@ struct Options {
 };
 
 int trial(string exe, const string &data, const Options &opt) {
-  return execute({"timeout", "-k", "1", to_string(opt.seconds), exe}, data);
+  return execute({exe}, data, opt.seconds);
 }
 
 string shorten(string data, bool numeric, const string &exe, int failure, const Options &opt) {
@@ -253,7 +276,7 @@ int mutate(const vector<string> &tests, const Options &opt) {
       auto ninja = tmp.path / "build.ninja";
       save(ninja, plan);
       string result = "survived";
-      if (execute({"ninja", "-f", ninja.string()}, "", true)) {
+      if (execute({"ninja", "-f", ninja.string()}, "")) {
         invalid++;
         result = "invalid";
       } else {
