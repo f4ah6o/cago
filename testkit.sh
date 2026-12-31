@@ -22,7 +22,8 @@ if [[ $action == prepare ]]; then
       for pkg in *.deb; do dpkg-deb -x "$pkg" tree; done
       touch tree/.ready
     )
-    mv -T "$tmp/tree" "$root"
+    [[ ! -d "$root" ]] || exit 1
+    mv "$tmp/tree" "$root"
   fi
   "$root/usr/bin/clang++-18" --version
   exit 0
@@ -86,14 +87,16 @@ echo ']' >> "$tmp/results.json"
   cat "$tmp/body"
   echo '</testsuite>'
 } > "$tmp/junit.xml"
-for file in results.json junit.xml; do mv -T "$tmp/$file" "$dir/$file"; done
+for file in results.json junit.xml; do [[ ! -d "$dir/$file" ]] || exit 1; mv "$tmp/$file" "$dir/$file"; done
 if [[ $profile == coverage && $status == 0 ]]; then
   "$root/usr/bin/llvm-profdata-18" merge -sparse "$tmp"/*.profraw -o "$tmp/all.profdata"
   cov=("$root/usr/bin/llvm-cov-18" report "${objects[@]}" "-instr-profile=$tmp/all.profdata" '-ignore-filename-regex=(/target/|/usr/)')
   "${cov[@]}" | tee "$tmp/coverage.txt"
   cov[1]=export
   "${cov[@]}" -format=lcov > "$tmp/coverage.lcov"
-  mv -T "$tmp/coverage.lcov" "$dir/coverage.lcov"
-  mv -T "$tmp/coverage.txt" "$dir/coverage.txt"
+  [[ ! -d "$dir/coverage.lcov" ]] || exit 1
+  mv "$tmp/coverage.lcov" "$dir/coverage.lcov"
+  [[ ! -d "$dir/coverage.txt" ]] || exit 1
+  mv "$tmp/coverage.txt" "$dir/coverage.txt"
 fi
 exit "$status"

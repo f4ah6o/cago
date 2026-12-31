@@ -17,6 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern "C" const char *cago_path(void);
 namespace fs = std::filesystem;
 using namespace std;
 using Path = fs::path;
@@ -77,7 +78,8 @@ if [ ! -d "$3" ]; then
   git -C "$tmp" remote add origin "$1"
   git -C "$tmp" fetch -q --depth=1 origin "$2"
   git -C "$tmp" checkout -q --detach "$2"
-  mv -T "$tmp" "$3"
+  [[ ! -d "$3" ]] || exit 1
+  mv "$tmp" "$3"
 fi
 test -d "$3/.git" && test ! -L "$3/.git" || exit 1
 test "$(git -C "$3" config --get remote.origin.url)" = "$1"
@@ -135,7 +137,8 @@ if [[ ! -f $zip ]]; then
 fi
 [[ $(openssl dgst -sha3-256 -r "$zip" | cut -d' ' -f1) == "$2" ]] || { echo 'ZIP checksum mismatch' >&2; exit 1; }
 if [[ $zip == "$tmp/pkg" ]]; then
-  mv -T "$zip" "target/amalgamation/$2.zip"
+  [[ ! -d "target/amalgamation/$2.zip" ]] || exit 1
+  mv "$zip" "target/amalgamation/$2.zip"
   zip=target/amalgamation/$2.zip
 fi
 mkdir -p "$3"
@@ -145,7 +148,8 @@ for file in $5; do
   if [[ -e "$3/$file" ]]; then
     cmp "$tmp/$file" "$3/$file" || exit 1
   else
-    mv -T "$tmp/$file" "$3/$file"
+    [[ ! -d "$3/$file" ]] || exit 1
+    mv "$tmp/$file" "$3/$file"
   fi
 done
 )SH";
@@ -504,13 +508,14 @@ void workspace(int argc, char **argv) {
   }
   for (int i = 3; i < argc; ++i)
     require(string(argv[i]) != "--workspace", "duplicate --workspace");
+  const char *self = cago_path();
   for (auto &root : roots) {
     cerr << "cago: " << root << "\n";
     pid_t pid = fork();
     require(pid >= 0, "fork failed");
     if (!pid) {
       if (chdir(root.c_str())) _exit(1);
-      execv("/proc/self/exe", argv + 1);
+      execv(self, argv + 1);
       _exit(127);
     }
     int status;

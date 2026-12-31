@@ -77,10 +77,27 @@ void cago_tools(moonbit_bytes_t bytes) {
   if (setenv("CAGO_PRIVATE_TOOLS", root, 1)) exit(1);
 }
 
-moonbit_bytes_t cago_self(void) {
-  char path[4096];
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+const char *cago_path(void) {
+  static char path[4096];
+#ifdef __APPLE__
+  char raw[4096];
+  uint32_t size = sizeof(raw);
+  if (_NSGetExecutablePath(raw, &size) || !realpath(raw, path)) exit(1);
+#else
   ssize_t n = readlink("/proc/self/exe", path, sizeof(path));
   if (n <= 0 || n == sizeof(path)) exit(1);
+  path[n] = 0;
+#endif
+  return path;
+}
+
+moonbit_bytes_t cago_self(void) {
+  const char *path = cago_path();
+  size_t n = strlen(path);
   moonbit_bytes_t data = moonbit_make_bytes(n, 0);
   memcpy(data, path, n);
   return data;
