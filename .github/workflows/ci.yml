@@ -38,5 +38,7 @@ jobs:
           which bash
           z=$(bash ../zig.sh)
           echo "$z"
-          "$z" c++ -### -c src/main.cpp 2>&1 | tail -c 2600
+          echo "$PROCESSOR_ARCHITECTURE ${PROCESSOR_ARCHITEW6432:-}"
           "$z" c++ -E -v src/main.cpp >/dev/null
+          lib=$(dirname "$z")/lib
+          clang-tidy-18 src/main.cpp -- -std=c++20 --target=x86_64-windows-gnu -nostdinc -isystem "$lib/libcxx/include" -isystem "$lib/libcxxabi/include" -isystem "$lib/include" -isystem "$lib/libc/include/any-windows-any"
