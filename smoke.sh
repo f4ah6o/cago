@@ -101,7 +101,11 @@ CPP
 printf '#include "answer.hpp"\nint main() { return answer() - 1; }\n' > src/main.cpp
 "$cli" fmt
 mkdir -p examples
-printf '#include "answer.hpp"\n#include <cstdio>\nint main(int argc,char **argv){std::printf("demo:%s:%d\\n",argc>1?argv[1]:"",answer());return 0;}\n' > examples/demo.cpp
+cat > examples/demo.cpp <<'CPP'
+#include "answer.hpp"
+#include <cstdio>
+int main(int argc,char **argv){std::printf("demo:%s:%d\n",argc>1?argv[1]:"",answer());return 0;}
+CPP
 reject "$cli" build --examples
 "$cli" fmt
 "$cli" build --examples
@@ -120,9 +124,13 @@ if grep 'tests/beta.cpp' target/reports/results.json; then
 fi
 reject "$cli" test --filter nonexistent
 rm tests/alpha.cpp tests/beta.cpp
+reject "$cli" clean extra
 "$cli" clean
 test ! -e target
 "$cli" clean
+ln -s "$work" target
+reject "$cli" clean
+rm target
 "$cli" build --locked
 reject "$cli" run --target aarch64-linux-musl
 reject "$cli" build --target x86_64-macos
@@ -215,6 +223,7 @@ reject "$cli" fmt --workspace --check
 "$cli" fmt --workspace
 "$cli" fmt --workspace --check
 "$cli" verify --workspace --locked
+reject "$cli" verify --workspace --workspace
 printf '[workspace]\nmembers=["second","second"]\n' > Cago.toml
 reject "$cli" build --workspace
 printf '[workspace]\nmembers=[".."]\n' > Cago.toml

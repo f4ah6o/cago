@@ -62,10 +62,11 @@ fn ninja_quote(s : String, windows : Bool) -> String {
 }
 
 fn file_stem(path : String) -> String {
-  let parts = path.split("/").map(p => p.to_owned()).collect()
+  let norm = path.split("\\").map(p => p.to_owned()).collect().join("/")
+  let parts = norm.split("/").map(p => p.to_owned()).collect()
   let base = parts[parts.length() - 1]
   let dot = base.split(".").map(p => p.to_owned()).collect()
-  if dot.length() <= 1 { base } else {
+  if dot.length() <= 1 || dot[0] == "" { base } else {
     let buf : Array[String] = []
     for k in 0..<(dot.length() - 1) { buf.push(dot[k]) }
     buf.join(".")
@@ -557,43 +558,36 @@ fn main {
       graph.push("build " + exe + ": link " + selected_tests[i] + " " + common.join(" ") + tidy_gate)
       programs.push(exe)
     }
-  } else if build_examples {
-    if examples.is_empty() { stop("no examples found") }
+  } else if build_examples || example_name != "" {
     let seen : Array[String] = []
     for name in example_names {
       if seen.contains(name) { stop("duplicate example name: " + name) }
       seen.push(name)
     }
+    let indices : Array[Int] = []
+    if build_examples {
+      if examples.is_empty() { stop("no examples found") }
+      for i in 0..<examples.length() { indices.push(i) }
+    } else {
+      let mut found = -1
+      for i in 0..<example_names.length() {
+        if example_names[i] == example_name {
+          found = i
+          break
+        }
+      }
+      if found < 0 { stop("unknown example: " + example_name) }
+      indices.push(found)
+    }
     let ex_dir = out + "/examples"
     if windows { run([":windows", "mkdir", ex_dir]) } else {
-      run(["bash", "-c", "mkdir -p " + ex_dir])
+      run(["mkdir", "-p", ex_dir])
     }
-    for i in 0..<examples.length() {
-      let exe = ex_dir + "/" + example_names[i] + (if win_target { ".exe" } else { "" })
-      graph.push("build " + exe + ": link " + examples[i] + " " + common.join(" ") + tidy_gate)
+    for idx in indices {
+      let exe = ex_dir + "/" + example_names[idx] + (if win_target { ".exe" } else { "" })
+      graph.push("build " + exe + ": link " + examples[idx] + " " + common.join(" ") + tidy_gate)
       programs.push(exe)
     }
-  } else if example_name != "" {
-    let seen : Array[String] = []
-    for name in example_names {
-      if seen.contains(name) { stop("duplicate example name: " + name) }
-      seen.push(name)
-    }
-    let mut found = -1
-    for i in 0..<example_names.length() {
-      if example_names[i] == example_name {
-        found = i
-        break
-      }
-    }
-    if found < 0 { stop("unknown example: " + example_name) }
-    let ex_dir = out + "/examples"
-    if windows { run([":windows", "mkdir", ex_dir]) } else {
-      run(["bash", "-c", "mkdir -p " + ex_dir])
-    }
-    let exe = ex_dir + "/" + example_names[found] + (if win_target { ".exe" } else { "" })
-    graph.push("build " + exe + ": link " + examples[found] + " " + common.join(" ") + tidy_gate)
-    programs.push(exe)
   } else if cmd != "lint" && cmd != "check" {
     let exe = out + "/" + meta[0] + (if win_target { ".exe" } else { "" })
     graph.push("build " + exe + ": link " + mains.join(" ") + " " + common.join(" ") + tidy_gate)

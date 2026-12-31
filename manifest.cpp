@@ -599,7 +599,8 @@ struct Resolver {
         lock << "git = \"" << url << "\"\nrev = \"" << rev << "\"\n";
         if (spec->contains("version")) {
           node_label.emplace(dep, dep + " v" + (*spec)["version"].value_or(string{}) +
-                                      (header_only ? " (headers)" : ""));
+                                      " (git: " + rev.substr(0, 7) +
+                                      (header_only ? ", headers)" : ")"));
         } else {
           node_label.emplace(dep, dep + " (git: " + rev.substr(0, 7) +
                                       (header_only ? ", headers" : "") + ")");
@@ -861,8 +862,10 @@ extern "C" int cago_manifest(int argc, char **argv) try {
   else if (cmd == "init") init(fs::current_path().filename().string(), false);
   else if (cmd == "clean") {
     require(fs::exists("Cago.toml") && !fs::is_symlink("Cago.toml"), "missing Cago.toml");
-    if (fs::exists("target")) {
-      require(fs::is_directory("target"), "target is not a directory");
+    auto st = fs::symlink_status("target");
+    require(st.type() != fs::file_type::symlink, "target symlink");
+    if (st.type() != fs::file_type::not_found) {
+      require(st.type() == fs::file_type::directory, "target is not a directory");
       fs::remove_all("target");
     }
   } else if (cmd == "tree") {
