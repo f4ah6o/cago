@@ -102,6 +102,7 @@ jobs:
           grep 'failures="0"' target/reports/junit.xml
       - run: bash quality.sh
       - run: bash integration.sh frameworks
+      - run: test -x /opt/homebrew/opt/llvm/bin/clang++ || brew install llvm
       - run: CAGO_OFFLINE=1 bash integration.sh instrument
   windows-build:
     runs-on: ubuntu-24.04

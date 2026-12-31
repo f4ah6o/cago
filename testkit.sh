@@ -7,6 +7,12 @@ if [[ $action == prepare || ( $action == report && $1 == coverage ) ]]; then
   if [[ -z $bin && $(uname) == Darwin ]]; then
     bin=$(dirname "$(xcrun --find clang++)")
   fi
+  if [[ $action == prepare && ${1:-} == libfuzzer && $(uname) == Darwin && -z ${CAGO_LLVM_BIN:-} ]]; then
+    if [[ ! -f $("$bin/clang++" -print-resource-dir)/lib/darwin/libclang_rt.fuzzer_osx.a ]]; then
+      bin=/opt/homebrew/opt/llvm/bin
+      [[ -x $bin/clang++ ]] || { echo "libFuzzer requires brew install llvm or CAGO_LLVM_BIN" >&2; exit 1; }
+    fi
+  fi
   if [[ -n $bin ]]; then
     [[ $bin =~ ^/[a-zA-Z0-9_./+-]+$ ]] || { echo "expected absolute LLVM bin path without spaces" >&2; exit 1; }
     for tool in clang clang++ llvm-profdata llvm-cov; do

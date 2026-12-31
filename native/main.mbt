@@ -253,7 +253,7 @@ fn main {
   }
   let llvm = if host {
     if windows { stop("LLVM instrumentation is unavailable on Windows") }
-    invoke(["bash", "-c", testkit_script(), "kit", "prepare"], true)
+    invoke(["bash", "-c", testkit_script(), "kit", "prepare", profile], true)
   } else { "" }
   let sdk = if windows { "" } else { invoke(["bash", "-c", "if [[ $(uname) == Darwin ]]; then xcrun --show-sdk-path; fi"], true).trim().to_owned() }
   let mut c_only = files.any(path => path.has_suffix(".c"))

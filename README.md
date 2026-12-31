@@ -12,7 +12,7 @@ The build uses Zig C++ with the Apple SDK for the resolver, a pinned
 toml++ checkout and the native MoonBit linker. Provide Ninja,
 `clang-format-18` and `clang-tidy-18` on PATH. The darwin CI job shows
 a Python venv setup for those binaries. Only `setup` and `clangd` also
-require `clangd-18`. Instrumentation uses Xcode LLVM by default.
+require `clangd-18`. Coverage and sanitizers use Xcode LLVM by default. If Xcode lacks libFuzzer, install Homebrew LLVM with `brew install llvm`.
 macOS requires Apple Silicon for both the host and target.
 
 ### Windows x64 and ARM64
