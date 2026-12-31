@@ -25,13 +25,55 @@ jobs:
             unit|cpp|advanced) bash integration.sh "${{ matrix.suite }}" ;;
             *) bash "${{ matrix.suite }}.sh" ;;
           esac
-      - if: matrix.suite == 'advanced'
-        run: |
+  cross:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-macos, aarch64-macos, x86_64-windows-gnu, aarch64-windows-gnu]
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libtomlplusplus-dev
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          export PATH="$HOME/.moon/bin:$PATH"
+          bash build.sh
           ./cago new cross
           cd cross
-          for arch in x86_64 aarch64; do
-            ../cago build --target "$arch-macos"
-            file "target/$arch-macos/debug/cross" | grep Mach-O
-            ../cago build --target "$arch-windows-gnu"
-            file "target/$arch-windows-gnu/debug/cross.exe" | grep PE32
-          done
+          target=${{ matrix.target }}
+          if ../cago test --target "$target"; then exit 1; fi
+          ../cago build --target "$target"
+          ../cago test --target "$target" --no-run
+          mkdir ../bin
+          cp target/"$target"/debug/cross* target/"$target"/debug/.tests/test0* ../bin/
+          file ../bin/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: bin/
+  execute:
+    needs: cross
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-macos }
+          - { os: macos-15-intel, target: x86_64-macos }
+          - { os: windows-2025, target: x86_64-windows-gnu }
+          - { os: windows-11-arm, target: aarch64-windows-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+      - if: runner.os == 'macOS'
+        run: |
+          chmod +x cross test0
+          ./cross
+          ./test0
+      - if: runner.os == 'Windows'
+        run: |
+          ./cross.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./test0.exe

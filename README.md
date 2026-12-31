@@ -135,8 +135,11 @@ when network access must be disabled.
 Run `cago build --release --target aarch64-linux-musl`. Artifacts go in
 target/TRIPLE/PROFILE. Also accepted are x86_64-linux-musl, aarch64-linux-gnu
 plus x86_64 and aarch64 with either -windows-gnu or -macos.
-Lint uses host headers. Cross compilation is build-only. Run and test use
-the native host.
+Lint uses host headers. Use `cago test --no-run --target aarch64-macos` or
+`cago pbt --no-run --target x86_64-windows-gnu` to build test binaries for
+another machine. Cago prints their paths and skips execution. Run them on
+the destination OS. The CLI itself still requires Linux. Cross builds
+exclude host instrumentation.
 
 ## Editing dependencies
 

@@ -34,6 +34,7 @@ fn main {
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
+    println("cago test|pbt --no-run [--target TRIPLE]")
     println("cago test [--coverage|--sanitize] | bench | verify | pbt --rapidcheck | fuzz --libfuzzer")
     println("cago pbt/fuzz [--seed N --cases N --replay FILE] | mutate [--limit N] | all three accept --timeout SECONDS")
     println("cago setup | clangd [ARGS] | compdb")
@@ -100,6 +101,7 @@ fn main {
   let mut opt = ""
   let mut locked = ""
   let mut triple = ""
+  let mut no_run = false
   let mut i = 2
   while i < argv.length() {
     let flag = argv[i]
@@ -118,7 +120,9 @@ fn main {
       if flag == "--seed" { seed = argv[i] }
       runner.push(flag)
       runner.push(argv[i])
-    } else if flag == "--target" && cmd == "build" && triple == "" && i + 1 < argv.length() {
+    } else if flag == "--no-run" && (cmd == "test" || cmd == "pbt") && !no_run {
+      no_run = true
+    } else if flag == "--target" && ["build", "test", "pbt"].contains(cmd) && triple == "" && i + 1 < argv.length() {
       i = i + 1
       triple = argv[i]
       if !["aarch64-linux-musl", "x86_64-linux-musl", "aarch64-linux-gnu", "x86_64-windows-gnu", "aarch64-windows-gnu", "x86_64-macos", "aarch64-macos"].contains(triple) {
@@ -130,6 +134,10 @@ fn main {
       stop("invalid option")
     }
     i = i + 1
+  }
+  if triple != "" && testing && !no_run { stop("cross tests require --no-run") }
+  if triple != "" && (profile == "coverage" || profile == "sanitize") {
+    stop("instrumentation requires native tests")
   }
   let helper = [tool, cmd, if profile == "rapid" { "rapid" } else { opt }, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()
@@ -298,7 +306,7 @@ fn main {
   ]
   let common : Array[String] = []
   if !kitsources.is_empty() {
-    let driver = if host { prefix + "clang++-18" } else { zig + " c++" }
+    let driver = if host { prefix + "clang++-18" } else { zig + " c++" + (if triple == "" { "" } else { " -target " + triple }) }
     graph.push("pool framework_jobs")
     graph.push("  depth = 2")
     graph.push("rule framework")
@@ -354,7 +362,7 @@ fn main {
   if testing {
     if tests.is_empty() { stop("no tests found in " + suite) }
     for i in 0..<tests.length() {
-      let exe = dir + "/test" + i.to_string()
+      let exe = dir + "/test" + i.to_string() + (if triple.has_suffix("-windows-gnu") { ".exe" } else { "" })
       graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" "))
       programs.push(exe)
     }
@@ -370,6 +378,10 @@ fn main {
   run(["bash", "-c", db_script(), "compdb", path, zig, dir, triple, cmd])
   if cmd == "compdb" { return }
   run(["ninja", "-f", path])
+  if no_run {
+    for exe in programs { println(exe) }
+    return
+  }
   if cmd == "test" || profile == "rapid" || profile == "libfuzzer" {
     let args = ["bash", "-c", testkit_script(), "kit"]
     if cmd == "test" {
