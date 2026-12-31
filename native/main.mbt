@@ -37,6 +37,15 @@ extern "C" fn windows_argc() -> Int = "cago_windows_argc"
 
 extern "C" fn windows_arg(index : Int) -> Bytes = "cago_windows_arg"
 
+fn ninja_quote(s : String, windows : Bool) -> String {
+  let escaped = s.split("$").map(p => p.to_owned()).collect().join("$$")
+  if windows {
+    "\"" + escaped + "\""
+  } else {
+    "'" + escaped.split("'").map(p => p.to_owned()).collect().join("'\\''") + "'"
+  }
+}
+
 fn main {
   let argc = windows_argc()
   let windows = argc > 0
@@ -72,7 +81,7 @@ fn main {
     }
     return
   }
-  if cmd == "add" || cmd == "remove" || cmd == "update" {
+  if cmd == "add" || cmd == "remove" || cmd == "update" || cmd == "__tidy" {
     let args = [tool]
     for j in 1..<argv.length() { args.push(argv[j]) }
     run(args)
@@ -262,32 +271,7 @@ fn main {
       c_only = false
     }
   }
-  for idx in 0..<files.length() {
-    let file = files[idx]
-    if roles[idx] == "deferred" { continue }
-    let is_c = file.has_suffix(".c") || (c_only && file.has_suffix(".h"))
-    let language = if roles[idx] == "header" {
-      if is_c { "-xc-header" } else { "-xc++-header" }
-    } else if is_c { "-xc" } else { "-xc++" }
-    let tidy = ["clang-tidy" + suffix, "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
-    if sdk != "" {
-      tidy.push("-isysroot")
-      tidy.push(sdk)
-      if !is_c {
-        tidy.push("-isystem")
-        tidy.push(sdk + "/usr/include/c++/v1")
-      }
-    }
-    for flag in flags { tidy.push(if is_c && flag == flags[0] { "-std=c17" } else { flag }) }
-    for path in pinned {
-      tidy.push("-isystem")
-      tidy.push(path)
-    }
-    if testing && roles[idx] == suite {
-      for flag in kitflags { tidy.push(flag) }
-    }
-    run(tidy)
-  }
+  let tidy_base_flags = flags.copy()
   let zig = invoke(if windows { [":windows", "zig"] } else { ["bash", "-c", zig_script()] }, true).trim().to_owned()
   if windows { run([":windows", "path", zig]) } else {
     run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^([A-Za-z]:/)?[a-zA-Z0-9_./+-]+$ ]]", "zig-path", zig])
@@ -300,7 +284,7 @@ fn main {
   let cflags = flags.copy()
   cflags[0] = "-std=c17"
   let prefix = "env LD_LIBRARY_PATH=target/testkit/host/usr/lib/$$(uname -m)-linux-gnu target/testkit/host/usr/bin/"
-  if host && sdk != "" { run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "sdk", sdk]) }
+  if sdk != "" { run(["bash", "-c", "LC_ALL=C; [[ $1 =~ ^[a-zA-Z0-9_./+-]+$ ]]", "sdk", sdk]) }
   let sysroot = if host && sdk != "" { " -isysroot '" + sdk + "'" } else { "" }
   let host_cc = if llvm == "" { prefix + "clang-18" } else { llvm + "/clang" }
   let host_cpp = if llvm == "" { prefix + "clang++-18" } else { llvm + "/clang++" }
@@ -323,6 +307,7 @@ fn main {
   if windows { run([":windows", "mkdir", dir]) } else {
     run(["bash", "-c", "mkdir -p " + dir])
   }
+  let self_cmd = ninja_quote(try! @utf8.decode(self_path()), windows)
   let graph = [
     "builddir = " + dir,
     "rule compile",
@@ -341,6 +326,10 @@ fn main {
     "  command = " + (if windows { "cmd /d /c (if exist $out del /q $out) & " } else { "rm -f $out && " }) + zig + " ar rcs $out $in",
     "rule link",
     "  command = " + compiler + " $in -o $out" + link,
+    "rule tidy",
+    "  command = " + self_cmd + " __tidy $out $out.d $in $lang " + zig + " clang-tidy" + suffix + " -- $tidy_flags -- $dep_flags",
+    "  depfile = $out.d",
+    "  deps = gcc",
   ]
   let common : Array[String] = []
   if !kitsources.is_empty() {
@@ -366,6 +355,55 @@ fn main {
   let tests : Array[String] = []
   let test_sources : Array[String] = []
   let targets : Array[String] = []
+  let tidy_stamps : Array[String] = []
+  for idx in 0..<files.length() {
+    let file = files[idx]
+    if roles[idx] == "deferred" { continue }
+    let is_c = file.has_suffix(".c") || (c_only && file.has_suffix(".h"))
+    let language = if roles[idx] == "header" {
+      if is_c { "-xc-header" } else { "-xc++-header" }
+    } else if is_c { "-xc" } else { "-xc++" }
+    let tidy_flags : Array[String] = []
+    if sdk != "" {
+      tidy_flags.push("-isysroot")
+      tidy_flags.push(sdk)
+      if !is_c {
+        tidy_flags.push("-isystem")
+        tidy_flags.push(sdk + "/usr/include/c++/v1")
+      }
+    }
+    let dep_flags : Array[String] = []
+    for flag in tidy_base_flags {
+      let f = if is_c && flag == tidy_base_flags[0] { "-std=c17" } else { flag }
+      tidy_flags.push(f)
+      if !f.has_prefix("-W") && !f.has_prefix("-O") && f != "-g" {
+        dep_flags.push(f)
+      }
+    }
+    for path in pinned {
+      tidy_flags.push("-isystem")
+      tidy_flags.push(path)
+      dep_flags.push("-isystem")
+      dep_flags.push(path)
+    }
+    if testing && roles[idx] == suite {
+      for flag in kitflags {
+        tidy_flags.push(flag)
+        dep_flags.push(flag)
+      }
+    }
+    if triple != "" {
+      dep_flags.push("-target")
+      dep_flags.push(triple)
+    }
+    let stamp = dir + "/tidy" + idx.to_string() + ".ok"
+    graph.push("build " + stamp + ": tidy " + file)
+    graph.push("  lang = " + language)
+    graph.push("  tidy_flags = " + tidy_flags.join(" "))
+    graph.push("  dep_flags = " + dep_flags.join(" "))
+    tidy_stamps.push(stamp)
+  }
+  let mut unit_count = 0
   for i in 0..<files.length() {
     if roles[i] == "header" || roles[i] == "deferred" { continue }
     let obj = dir + "/unit" + i.to_string() + ".o"
@@ -373,6 +411,7 @@ fn main {
     graph.push("build " + obj + ": " + rule + " " + files[i])
     if testing && roles[i] == suite { graph.push("  kit = " + kitflags.join(" ")) }
     targets.push(obj)
+    unit_count = unit_count + 1
     match roles[i] {
       "src" => common.push(obj)
       "main" => mains.push(obj)
@@ -383,7 +422,8 @@ fn main {
       _ => ()
     }
   }
-  if targets.is_empty() { stop("no translation units") }
+  if unit_count == 0 { stop("no translation units") }
+  for stamp in tidy_stamps { targets.push(stamp) }
   // Resolve consumers before providers for one-pass static linkers.
   for name in archives {
     guard vendors.get(name) is Some(sources) else { continue }
@@ -400,17 +440,18 @@ fn main {
     common.push(archive)
     targets.push(archive)
   }
+  let tidy_gate = if tidy_stamps.is_empty() { "" } else { " | " + tidy_stamps.join(" ") }
   let programs : Array[String] = []
   if testing {
     if tests.is_empty() { stop("no tests found in " + suite) }
     for i in 0..<tests.length() {
       let exe = dir + "/test" + i.to_string() + (if win_target { ".exe" } else { "" })
-      graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" "))
+      graph.push("build " + exe + ": link " + tests[i] + " " + common.join(" ") + tidy_gate)
       programs.push(exe)
     }
   } else if cmd != "lint" && cmd != "check" {
     let exe = out + "/" + meta[0] + (if win_target { ".exe" } else { "" })
-    graph.push("build " + exe + ": link " + mains.join(" ") + " " + common.join(" "))
+    graph.push("build " + exe + ": link " + mains.join(" ") + " " + common.join(" ") + tidy_gate)
     programs.push(exe)
   }
   for exe in programs { targets.push(exe) }

@@ -51,11 +51,32 @@ printf '#include "answer.hpp"\nint main() { return answer() - 1; }\n' > src/main
 export CAGO_OFFLINE=1
 "$cli" build > "$work/repeat"
 grep 'no work to do' "$work/repeat"
+rm -f target/debug/hello
+sleep 1
+printf '#pragma once\nint answer();\ninline int *bad_ptr() { return 0; }\n' > vendor/math/include/answer.hpp
+"$cli" fmt
+if "$cli" build > "$work/tidy_fail" 2>&1; then echo "unexpected success: header lint" >&2; exit 1; fi
+grep 'modernize-use-nullptr' "$work/tidy_fail"
+test ! -e target/debug/hello
+printf '#pragma once\nint answer();\n' > vendor/math/include/answer.hpp
+"$cli" build
 sleep 1
 echo '// changed' >> vendor/math/include/answer.hpp
 "$cli" build > "$work/rebuilt"
 grep 'math.cpp' "$work/rebuilt"
 grep 'main.cpp' "$work/rebuilt"
+printf 'int equal(int a, int b) { return a == b; }\n' > src/equal.cpp
+printf 'int extra() { return 42; }\n' > src/extra.cpp
+printf '#include "answer.hpp"\nint equal(int a, int b);\nint extra();\nint main() { return (equal(answer(), 1) && extra() == 42) ? 0 : 1; }\n' > tests/reuse.cpp
+"$cli" fmt
+"$cli" test
+"$cli" mutate --limit 1 > "$work/mutate_out" 2>&1
+grep 'killed=1 survived=0' target/mutation.txt
+if grep -E 'math\.cpp|extra\.cpp' "$work/mutate_out"; then
+  echo "unexpected recompile during mutate" >&2
+  exit 1
+fi
+rm src/equal.cpp src/extra.cpp tests/reuse.cpp
 "$cli" build --locked
 reject "$cli" run --target aarch64-linux-musl
 reject "$cli" build --target x86_64-macos
