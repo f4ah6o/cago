@@ -26,9 +26,8 @@ void prepare_kit(const string &kit) {
     emit("test.hpp", "#pragma once\n#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include \"doctest.h\"\n");
   }
   if (kit == "mock") {
-    auto root = dependency("rollbear/trompeloeil", "eaeb89c1ce9d354b0ba7eb921fd5712cdbd78adf");
+    dependency("rollbear/trompeloeil", "eaeb89c1ce9d354b0ba7eb921fd5712cdbd78adf");
     emit("mock.hpp", "#pragma once\n#include \"test.hpp\"\n#include <doctest/trompeloeil.hpp>\n");
-    (void)root;
   } else if (kit == "catch") {
     auto root = dependency("catchorg/Catch2", "182c910b4b63ff587a3440e08f84f70497e49a81");
     emit("catch.hpp", "#pragma once\n#define CATCH_CONFIG_MAIN\n#include \"" + root + "single_include/catch2/catch.hpp\"\n");

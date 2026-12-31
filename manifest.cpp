@@ -377,15 +377,19 @@ struct Resolver {
         require(regex_match(path, regex("[A-Za-z0-9_./-]+")), "unsupported path");
         auto source = read_file(file);
         require(!regex_search(source, suppression), "inline suppression forbidden: " + path);
-        if ((kind == "tests" || kind == "properties" || kind == "benches") && kind == suite) {
-          for (string kit : {"test", "mock", "catch", "bench", "gtest", "property"}) {
-            if (source.find("cago/" + kit + ".hpp") != string::npos && kits.insert(kit).second)
-              prepare_kit(kit);
+        string role = headers.count(ext) ? "header" : kind;
+        if (kind == "tests" || kind == "properties" || kind == "benches" || kind == "fuzz") {
+          static const regex wrapper(R"re(#\s*include\s*[<"]cago/(test|mock|catch|bench|gtest|property)\.hpp[>"])re");
+          smatch hit;
+          bool wrapped = regex_search(source, hit, wrapper);
+          bool callback = kind == "fuzz" && source.find("LLVMFuzzerTestOneInput") != string::npos;
+          if (kind == suite) {
+            if (callback) kits.insert("libfuzzer");
+            if (wrapped && kits.insert(hit[1].str()).second) prepare_kit(hit[1].str());
+          } else if (wrapped || callback || kind == "benches") {
+            role = "deferred";
           }
         }
-        string role = headers.count(ext) ? "header" : kind;
-        if (kind != suite && (kind == "benches" || source.find("cago/") != string::npos) &&
-            (kind == "tests" || kind == "properties" || kind == "benches")) role = "deferred";
         if (role == "src" && file.stem() == "main") {
           require(!library, "library has a main entry");
           role = "main";

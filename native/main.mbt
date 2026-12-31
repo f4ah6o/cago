@@ -131,12 +131,6 @@ fn main {
     }
     i = i + 1
   }
-  if profile == "rapid" || profile == "libfuzzer" {
-    if runner.contains("--replay") || runner.contains("--limit") || runner.contains("--timeout") {
-      stop("this backend supports --cases and --seed")
-    }
-    run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
-  }
   let helper = [tool, cmd, opt, locked]
   let rows = invoke(helper, true).split("\n").map(s => s.to_owned()).collect()
   let meta = rows[0].split(" ").map(s => s.to_owned()).collect()
@@ -204,6 +198,14 @@ fn main {
   for file in files { fmt.push(file) }
   run(fmt)
   if cmd == "fmt" { return }
+  if cmd == "pbt" && kits.contains("property") { profile = "rapid" }
+  if cmd == "fuzz" && kits.contains("libfuzzer") { profile = "libfuzzer" }
+  if profile == "rapid" || profile == "libfuzzer" {
+    if runner.contains("--replay") || runner.contains("--limit") || runner.contains("--timeout") {
+      stop("this backend supports --cases and --seed")
+    }
+    run(["bash", "-c", "test \"$1\" -ge 1 && test \"$1\" -le 10000 && test \"$2\" -gt 0 && test \"$2\" -le 4294967295", "validate", cases, seed])
+  }
   let host = profile != "normal" || kits.contains("gtest")
   let kitflags : Array[String] = []
   if !kits.is_empty() {
@@ -219,8 +221,12 @@ fn main {
     kitflags.push("-isystem")
     kitflags.push("target/testkit/host/usr/include")
   }
-  let c_only = files.any(path => path.has_suffix(".c")) &&
-    !files.any(path => path.has_suffix(".cpp") || path.has_suffix(".cc") || path.has_suffix(".cxx"))
+  let mut c_only = files.any(path => path.has_suffix(".c"))
+  for idx in 0..<files.length() {
+    if roles[idx] != "deferred" && roles[idx] != "header" && !files[idx].has_suffix(".c") {
+      c_only = false
+    }
+  }
   for idx in 0..<files.length() {
     let file = files[idx]
     if roles[idx] == "deferred" { continue }

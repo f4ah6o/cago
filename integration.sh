@@ -20,6 +20,7 @@ unit)
   "$cli" test --coverage
   grep -q 'tests/example.cpp' target/reports/coverage.lcov
   "$cli" test --sanitize
+  grep -q -- "-fsanitize=address,undefined" target/debug/.tests-sanitize/build.ninja
   ;;
 cpp)
   cat > tests/example.cpp <<'CPP'
@@ -34,7 +35,7 @@ TEST_CASE("mock") {
 }
 CPP
   echo '#include <cago/catch.hpp>' > tests/catch.cpp
-  echo 'TEST_CASE("catch") { REQUIRE(1 < 2); }' >> tests/catch.cpp
+  echo 'TEST_CASE("catch") { REQUIRE((1 < 2)); }' >> tests/catch.cpp
   "$cli" fmt
   "$cli" test
   mkdir benches
@@ -45,7 +46,7 @@ void benchmark(ankerl::nanobench::Bench &bench) {
 }
 CPP
   "$cli" fmt
-  "$cli" bench | tee "$work/out"
+  "$cli" bench --release | tee "$work/out"
   grep integer "$work/out"
   ;;
 advanced)
@@ -61,7 +62,7 @@ CPP
 CAGO_PROPERTY("identity", [](int x) { RC_ASSERT(x + 0 == x); })
 CPP
   "$cli" fmt
-  "$cli" pbt --rapidcheck --seed 7 --cases 12
+  "$cli" pbt --seed 7 --cases 12
   mkdir fuzz
   cat > fuzz/input.cpp <<'CPP'
 #include <cstddef>
@@ -74,6 +75,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
 }
 CPP
   "$cli" fmt
-  "$cli" fuzz --libfuzzer --seed 7 --cases 20
+  "$cli" fuzz --seed 7 --cases 20
   ;;
 esac
