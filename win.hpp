@@ -57,6 +57,15 @@ HANDLE temporary() {
 
 int run(vector<string> args, string *output = nullptr, const string *input = nullptr,
         unsigned seconds = 0, const wchar_t *cwd = nullptr) {
+  wstring exe = wide(args.at(0));
+  if (exe.find_first_of(L"/\\") == wstring::npos) {
+    // The default CreateProcess search checks System32's WSL shim before Git Bash.
+    wchar_t path[32768];
+    const wchar_t *env = _wgetenv(L"PATH");
+    DWORD n = env && *env ? SearchPathW(env, exe.c_str(), L".exe", 32768, path, nullptr) : 0;
+    if (!n || n >= 32768) throw runtime_error("missing executable on PATH: " + args[0]);
+    exe.assign(path, n);
+  }
   wstring command;
   for (auto &arg : args) {
     if (!command.empty()) command += L' ';
@@ -89,7 +98,7 @@ int run(vector<string> args, string *output = nullptr, const string *input = nul
       throw runtime_error("cannot set trial limits");
   }
   PROCESS_INFORMATION pi{};
-  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, seconds ? CREATE_SUSPENDED : 0,
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, seconds ? CREATE_SUSPENDED : 0,
                       nullptr, cwd, &si, &pi))
     throw runtime_error("cannot start " + args[0] + " (" + to_string(GetLastError()) + ")");
   Handle process(pi.hProcess), thread(pi.hThread);
