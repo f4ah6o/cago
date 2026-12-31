@@ -38,7 +38,7 @@ if [ ! -x "$exe" ]; then
     curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 "https://ziglang.org/download/$version/$name.${suffix:-tar.xz}" -o "$temp/pkg"
     printf '%s  %s\n' "$sum" "$temp/pkg" | sha256sum -c - >&2
     if [ "$os" = windows ]; then
-        unzip -q "$temp/pkg" -d "$temp"
+        "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$temp/pkg" -C "$temp"
     else
         tar -xJf "$temp/pkg" -C "$temp"
     fi
