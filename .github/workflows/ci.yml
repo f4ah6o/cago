@@ -33,7 +33,7 @@ jobs:
           for t in clang-format clang-tidy; do
             cp "$(find "$tools" -ipath "*/data/bin/$t.exe" -print -quit)" "$tools/$t-18.exe"
           done
-          cp "$(find "$tools" -ipath "*/data/bin/ninja.exe" -print -quit)" "$tools/ninja.exe"
+          cp "$tools/bin/ninja.exe" "$tools/ninja.exe"
           export PATH="$tools:$PATH"
           clang-tidy-18 --version
           ninja --version
