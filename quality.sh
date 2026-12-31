@@ -8,6 +8,14 @@ cd "$work"
 reject() {
   if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi
 }
+mkdir inited
+(
+  cd inited
+  "$cli" init
+  "$cli" test
+  grep -q '"source":"tests/example.cpp"' target/reports/results.json
+  grep -q 'file="tests/example.cpp"' target/reports/junit.xml
+)
 "$cli" new trial
 cd trial
 rm tests/example.cpp
@@ -45,9 +53,62 @@ test "$(cat target/fuzz/test0-7-0.input)" = X
 reject "$cli" fuzz --replay target/fuzz/test0-7-0.input
 rm corpus/first
 "$cli" fuzz --cases 1
+rm -rf corpus target/fuzz
+cat > fuzz/example.c <<'C'
+#include <stdio.h>
+
+int main(void) {
+  int count = 0;
+  while (getchar() != EOF) {
+    ++count;
+  }
+  return count > 16 ? 1 : 0;
+}
+C
+"$cli" fmt
+"$cli" fuzz --cases 1
+reject "$cli" fuzz --cases 40 --seed 7
+fuzz_out=$(ls target/fuzz/test0-7-*.input | head -n 1)
+test "$(wc -c < "$fuzz_out")" -gt 16
+rm -rf target/pbt
+cat > properties/example.c <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+  char value[64];
+  if (fgets(value, 64, stdin) == NULL) {
+    return 2;
+  }
+  return strtol(value, NULL, 10) < -9 ? 1 : 0;
+}
+C
+"$cli" fmt
+reject "$cli" pbt --seed 13 --cases 5
+test "$(cat target/pbt/test0-13-4.input)" = -10
+rm -rf target/pbt
+cat > properties/example.c <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+  char value[64];
+  if (fgets(value, 64, stdin) == NULL) {
+    return 2;
+  }
+  return strtol(value, NULL, 10) == 0 ? 1 : 0;
+}
+C
+"$cli" fmt
+reject "$cli" pbt --seed 13 --cases 2
+test "$(cat target/pbt/test0-13-0.input)" = 0
 sha256sum src/equal.c > "$work/expected"
-"$cli" mutate --limit 1
+CAGO_PRIVATE_TOOLS="" "$cli" mutate --limit 1
 grep 'killed=1 survived=0' target/mutation.txt
+if [[ $(uname) == Linux ]]; then
+  CAGO_FORCE_TOOLS=1 "$cli" mutate --limit 1
+  grep 'killed=1 survived=0' target/mutation.txt
+fi
 sha256sum -c "$work/expected"
 echo 'int main(void) { return 0; }' > tests/check.c
 reject "$cli" mutate

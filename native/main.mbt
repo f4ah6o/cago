@@ -364,6 +364,7 @@ fn main {
   }
   let mains : Array[String] = []
   let tests : Array[String] = []
+  let test_sources : Array[String] = []
   let targets : Array[String] = []
   for i in 0..<files.length() {
     if roles[i] == "header" || roles[i] == "deferred" { continue }
@@ -375,7 +376,10 @@ fn main {
     match roles[i] {
       "src" => common.push(obj)
       "main" => mains.push(obj)
-      "tests" | "properties" | "fuzz" | "benches" => if roles[i] == suite { tests.push(obj) }
+      "tests" | "properties" | "fuzz" | "benches" => if roles[i] == suite {
+        tests.push(obj)
+        test_sources.push(files[i])
+      }
       _ => ()
     }
   }
@@ -430,7 +434,10 @@ fn main {
   }
   if windows && cmd == "test" {
     let args = [":windows", "report", profile]
-    for exe in programs { args.push(exe) }
+    for i in 0..<programs.length() {
+      args.push(programs[i])
+      args.push(test_sources[i])
+    }
     run(args)
     return
   }
@@ -439,12 +446,16 @@ fn main {
     if cmd == "test" {
       args.push("report")
       args.push(profile)
+      for i in 0..<programs.length() {
+        args.push(programs[i])
+        args.push(test_sources[i])
+      }
     } else {
       args.push(profile)
       args.push(seed)
       args.push(cases)
+      for exe in programs { args.push(exe) }
     }
-    for exe in programs { args.push(exe) }
     run(args)
   } else if quality {
     runner.push("--")

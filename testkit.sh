@@ -89,16 +89,39 @@ dir=target/reports
 mkdir -p "$dir"
 tmp=$(mktemp -d "$dir/tmp.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\n'/\\n}
+  printf '%s' "$s"
+}
+xml_escape() {
+  local s=$1
+  s=${s//&/&amp;}
+  s=${s//</&lt;}
+  s=${s//>/&gt;}
+  s=${s//\"/&quot;}
+  s=${s//\'/&apos;}
+  printf '%s' "$s"
+}
 echo '[' > "$tmp/results.json"
 status=0 failures=0 sep=''
 objects=()
-for exe; do
+(( $# % 2 == 0 )) || exit 1
+total=$(( $# / 2 ))
+while (( $# >= 2 )); do
+  exe=$1
+  src=$2
+  shift 2
   rc=0
   LLVM_PROFILE_FILE="$tmp/${exe##*/}-%p.profraw" "$exe" || rc=$?
   objects+=(-object "$exe")
-  printf '%s{"executable":"%s","exit":%d}\n' "$sep" "$exe" "$rc" >> "$tmp/results.json"
+  printf '%s{"executable":"%s","source":"%s","exit":%d}\n' "$sep" "$(json_escape "$exe")" "$(json_escape "$src")" "$rc" >> "$tmp/results.json"
   sep=,
-  printf '<testcase name="%s">' "$exe" >> "$tmp/body"
+  printf '<testcase name="%s" file="%s">' "$(xml_escape "$exe")" "$(xml_escape "$src")" >> "$tmp/body"
   if (( rc != 0 )); then
     if (( status == 0 )); then status=$rc; fi
     failures=$((failures+1))
@@ -108,7 +131,7 @@ for exe; do
 done
 echo ']' >> "$tmp/results.json"
 {
-  printf '<testsuite tests="%d" failures="%d">\n' "$#" "$failures"
+  printf '<testsuite tests="%d" failures="%d">\n' "$total" "$failures"
   cat "$tmp/body"
   echo '</testsuite>'
 } > "$tmp/junit.xml"

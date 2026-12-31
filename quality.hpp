@@ -56,9 +56,16 @@ int execute(vector<string> args, const string &input, unsigned seconds = 0) {
   if (!pid) {
     if (dup2(fileno(stream), STDIN_FILENO) < 0) _exit(126);
     if (seconds && setpgid(0, 0)) _exit(126);
-    if (!seconds) {
-      if (auto root = getenv("CAGO_PRIVATE_TOOLS"))
+    if (!seconds && !args.empty() && args[0] == "ninja") {
+      if (const char *root = getenv("CAGO_PRIVATE_TOOLS"); root && *root) {
         args[0] = string(root) + "/usr/bin/ninja";
+#if defined(__aarch64__)
+        string libs = string(root) + "/usr/lib/aarch64-linux-gnu";
+#else
+        string libs = string(root) + "/usr/lib/x86_64-linux-gnu";
+#endif
+        if (setenv("LD_LIBRARY_PATH", libs.c_str(), 1)) _exit(126);
+      }
     }
     vector<char *> av;
     for (auto &a : args) av.push_back(a.data());
@@ -109,9 +116,13 @@ string shorten(string data, bool numeric, const string &exe, int failure, const 
   if (failure == 124 || failure == 137) return data;
   if (numeric) {
     long long x = stoll(data);
-    if (fails("0\n")) return "0\n";
+    if (x == 0 || fails("0\n")) return "0\n";
     long long low = 0;
-    while (budget > 0 && abs(x - low) > 1) {
+    auto dist = [](long long a, long long b) -> unsigned long long {
+      return a > b ? static_cast<unsigned long long>(a) - static_cast<unsigned long long>(b)
+                   : static_cast<unsigned long long>(b) - static_cast<unsigned long long>(a);
+    };
+    while (budget > 0 && dist(x, low) > 1) {
       auto mid = low + (x - low) / 2;
       if (fails(to_string(mid) + "\n")) x = mid;
       else low = mid;
@@ -143,6 +154,7 @@ int generate(const string &mode, const vector<string> &tests, const Options &opt
   }
   for (auto &exe : tests) {
     mt19937 rng(opt.seed);
+    vector<string> pool = corpus;
     for (unsigned i = 0; i < (opt.replay.empty() ? opt.cases : 1); ++i) {
       string data;
       if (!opt.replay.empty()) data = load(opt.replay, 4096);
@@ -152,14 +164,18 @@ int generate(const string &mode, const vector<string> &tests, const Options &opt
         data = to_string(x) + "\n";
       } else if (i < corpus.size()) data = corpus[i];
       else {
-        if (!corpus.empty()) data = corpus[rng() % corpus.size()];
+        if (!pool.empty()) data = pool[rng() % pool.size()];
         if (i) {
           unsigned edits = 1 + rng() % 8;
           for (unsigned j = 0; j < edits; ++j) {
             auto op = rng() % 3;
             if (data.empty() || (op == 0 && data.size() < 4096)) {
               auto pos = rng() % (data.size() + 1);
-              data.insert(pos, 1, static_cast<char>(rng() & 255));
+              size_t avail = 4096 - data.size();
+              size_t chunk = (rng() % 4 == 0) ? min<size_t>(avail, 1 + static_cast<size_t>(rng() % 32)) : 1;
+              string add(chunk, '\0');
+              for (char &ch : add) ch = static_cast<char>(rng() & 255);
+              data.insert(pos, add);
             } else if (op == 1) data.erase(rng() % data.size(), 1);
             else {
               auto pos = rng() % data.size();
@@ -182,6 +198,10 @@ int generate(const string &mode, const vector<string> &tests, const Options &opt
         cerr << mode << " failing=" << exe << " seed=" << opt.seed << " case=" << i
              << " exit=" << rc << " replay: cago " << mode << " --replay " << path << "\n";
         return 1;
+      }
+      if (!numeric && opt.replay.empty() && !data.empty() && data.size() <= 4096) {
+        if (pool.size() < 64) pool.push_back(data);
+        else if (rng() % 4 == 0) pool[rng() % pool.size()] = data;
       }
     }
     cout << mode << " PASS " << exe << " seed=" << opt.seed << " cases="
