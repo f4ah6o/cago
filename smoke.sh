@@ -36,6 +36,7 @@ grep '"source":"tests/pass.cpp"' target/reports/results.json
 grep '"exit":7' target/reports/results.json
 grep 'failures="1"' target/reports/junit.xml
 grep 'file="tests/pass.cpp"' target/reports/junit.xml
+test -z "$(find target/reports -maxdepth 1 -name '*.tmp')"
 echo 'int main() { return 0; } // NOLINT' > tests/pass.cpp
 reject "$cli" check
 echo 'int main() { int unused; }' > tests/pass.cpp

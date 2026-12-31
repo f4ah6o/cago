@@ -1,5 +1,6 @@
 #!/bin/bash
 set -eu
+rm -f native/db_generated.mbt
 for file in zig.sh tools.sh testkit.sh; do
   { echo "fn ${file%.*}_script() -> String {"; echo "  let script ="; sed "s/^/    #|/" "$file"; echo "  script"; echo "}"; } > "native/${file%.*}_generated.mbt"
 done
