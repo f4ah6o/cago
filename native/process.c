@@ -137,6 +137,11 @@ static int win_count;
 
 int cago_windows_argc(void) {
 #ifdef _WIN32
+#ifdef __aarch64__
+  SetEnvironmentVariableW(L"CAGO_WINDOWS_ARCH", L"ARM64");
+#else
+  SetEnvironmentVariableW(L"CAGO_WINDOWS_ARCH", L"AMD64");
+#endif
   win_args = CommandLineToArgvW(GetCommandLineW(), &win_count);
   if (!win_args) exit(1);
   return win_count;

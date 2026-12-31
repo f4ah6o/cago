@@ -2,9 +2,25 @@ name: strict
 on: [push, pull_request]
 permissions:
   contents: read
-  actions: read
 jobs:
+  windows-build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          export PATH="$HOME/.moon/bin:$PATH"
+          bash windows.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.arch }}
+          path: target/native/${{ matrix.arch }}-windows-gnu/cago.exe
   windows:
+    needs: windows-build
     strategy:
       fail-fast: false
       matrix:
@@ -17,8 +33,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: cli-${{ matrix.arch }}
-          github-token: ${{ github.token }}
-          run-id: 52920132222
       - shell: bash
         run: |
           export PATH="/usr/bin:$PATH"
@@ -26,19 +40,17 @@ jobs:
           ./cago.exe new hello
           cd hello
           tools="$RUNNER_TEMP/cago-tools"
-          python -m pip install --target "$tools" --platform win_amd64 --only-binary=:all: clang-format==18.1.8 clang-tidy==18.1.8 ninja==1.13.2
+          python -m pip install --target "$tools" --platform win_amd64 --only-binary=:all: 'clang-format>=22,<23' 'clang-tidy>=22,<23' ninja==1.13.2
           tools=$(cygpath -u "$tools")
           for t in clang-format clang-tidy; do
-            cp "$(find "$tools" -ipath "*/data/bin/$t.exe" -print -quit)" "$tools/$t-18.exe"
+            cp "$(find "$tools" -ipath "*/data/bin/$t.exe" -print -quit)" "$tools/$t.exe"
           done
           cp "$tools/bin/ninja.exe" "$tools/ninja.exe"
           export PATH="$tools:$PATH"
-          clang-tidy-18 --version
+          clang-tidy --version
           ninja --version
           which bash
-          z=$(bash ../zig.sh)
-          echo "$z"
-          echo "$PROCESSOR_ARCHITECTURE ${PROCESSOR_ARCHITEW6432:-}"
-          "$z" c++ -E -v src/main.cpp >/dev/null
-          lib=$(dirname "$z")/lib
-          clang-tidy-18 src/main.cpp -- -std=c++20 --target=x86_64-windows-gnu -nostdinc -isystem "$lib/libcxx/include" -isystem "$lib/libcxxabi/include" -isystem "$lib/include" -isystem "$lib/libc/include/any-windows-any"
+          ../cago.exe run
+          ../cago.exe test
+          CAGO_OFFLINE=1 ../cago.exe verify --locked
+          grep 'failures="0"' target/reports/junit.xml

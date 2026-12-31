@@ -8,7 +8,7 @@ os=linux
 case "$(uname -sm)" in
     MINGW*|MSYS*)
         os=windows
-        case ${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}} in
+        case ${CAGO_WINDOWS_ARCH:-${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}} in
           ARM64) arch=aarch64; sum=b5aac0ccc40dd91e8311b1f257717d8e3903b5fefb8f659de6d65a840ad1d0e7 ;;
           AMD64) arch=x86_64; sum=554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c ;;
           *) echo 'unsupported Windows architecture' >&2; exit 1 ;;

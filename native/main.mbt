@@ -41,6 +41,7 @@ fn main {
     for i in 0..<argc { args.push(try! @utf8.decode(windows_arg(i))) }
     args
   } else { @env.args() }
+  let suffix = if windows { "" } else { "-18" }
   let cmd = if argv.length() > 1 { argv[1] } else { "help" }
   let tool = ":manifest"
   if cmd == "help" || cmd == "--help" {
@@ -57,11 +58,11 @@ fn main {
     if cmd == "setup" {
       let zig = invoke(["bash", "-c", zig_script()], true).trim().to_owned()
       run([zig, "version"])
-      for tool in ["clang-format-18", "clang-tidy-18", "clangd-18", "ninja"] {
+      for tool in ["clang-format" + suffix, "clang-tidy" + suffix, "clangd" + suffix, "ninja"] {
         run([tool, "--version"])
       }
     } else {
-      let args = ["clangd-18"]
+      let args = ["clangd" + suffix]
       for j in 2..<argv.length() { args.push(argv[j]) }
       run(args)
     }
@@ -219,7 +220,7 @@ fn main {
   }
   if files.is_empty() { stop("no C or C++ files") }
   prepare("build")
-  let fmt = ["clang-format-18", "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
+  let fmt = ["clang-format" + suffix, "-style={BasedOnStyle: LLVM, ColumnLimit: 100, DisableFormat: false}"]
   if cmd == "fmt" && opt == "" { fmt.push("-i") } else {
     fmt.push("--dry-run")
     fmt.push("--Werror")
@@ -262,7 +263,7 @@ fn main {
     let language = if roles[idx] == "header" {
       if is_c { "-xc-header" } else { "-xc++-header" }
     } else if is_c { "-xc" } else { "-xc++" }
-    let tidy = ["clang-tidy-18", "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
+    let tidy = ["clang-tidy" + suffix, "--config={}", "--checks=-*,clang-diagnostic-*,clang-analyzer-*,bugprone-*,performance-*,modernize-use-nullptr", "--warnings-as-errors=*", "--header-filter=.*", file, "--", language]
     if sdk != "" {
       tidy.push("-isysroot")
       tidy.push(sdk)
